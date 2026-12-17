@@ -1,0 +1,77 @@
+// ================== ATO III · TERRA DE NINGUÉM ==================
+const ACT3=[
+QD('a3_01',{act:3,title:'O Doutor',giver:LUCIA,at:'radio',reward:2500,req:['a2_12'],
+ intro:[[LUCIA,'O Dr. Abelardo Moura vai se reunir com vereadores na Prefeitura hoje.'],[LUCIA,'Preciso de fotos dele com essa gente. Chega perto, mas não muito. Os seguranças dele são milicianos.']],
+ stages:[stGo('prefeitura',{text:'Vá até a <b>Prefeitura</b>'}),
+   stPhoto({at:'prefeitura',name:'Dr. Abelardo Moura',shirt:'#eeeeee',secs:8,guards:3,fac:'milicia',text:'Fotografe o <b>Dr. Abelardo</b> (nem perto, nem longe demais)'}),
+   stDrive('radio',{car:null,text:'Leve as fotos para a <b>Rádio</b>'})],
+ outro:[[LUCIA,'Olha esse aqui: o Moura apertando a mão do vereador que liberou a obra da estrada.'],[LUCIA,'Uma foto não prende ninguém. Mas cem fotos fazem barulho.']]}),
+
+QD('a3_02',{act:3,title:'Comboio',giver:IRA2,at:'iracema',reward:3000,req:['a3_01'],
+ intro:[[IRA2,'Minha van leva mercadoria pro Posto Sertanejo. Os milicianos do Moura andam parando meus carros.'],[IRA2,'Vai junto. Se aparecer alguém, você resolve.']],
+ stages:[stEscort({from:'iracema',to:'posto',type:'van',name:'van da Iracema',color:'#ff8c42',attackers:3,every:14})],
+ outro:[[IRA2,'Chegou inteira. O Moura vai perceber que não manda na estrada.']]}),
+
+QD('a3_03',{act:3,title:'Pimenta Ardida',giver:PIMENTA,at:'arsenal',reward:3000,req:['a3_02'],
+ setup(){giveWeapon('shotgun',20)},
+ intro:[[PIMENTA,'Isaléo! Os milicianos do Moura querem fechar meu arsenal. Disseram que vêm hoje.'],[PIMENTA,'Toma essa escopeta. Fica aqui na porta comigo.']],
+ stages:[stHold({at:'arsenal',secs:55,r:110,waves:4,n:4,every:12,fac:'milicia',text:'Defenda o <b>Arsenal do Pimenta</b>'})],
+ outro:[[PIMENTA,'Arsenal de pé! Daqui pra frente, quem é amigo do Isaléo tem desconto. Brincadeira. Mas tem prioridade.']],
+ unlockMsg:'Novo: missões do Pimenta (P)'}),
+
+QD('a3_04',{act:3,title:'Caminho das Pedras',giver:SONIA,at:'pol',reward:3200,req:['a3_03'],
+ intro:[[SONIA,'O Depósito Moura guarda documentos de obras que nunca existiram.'],[SONIA,'Quatro caixas de arquivo. Pega antes que queimem tudo. Você tem pouco tempo.']],
+ stages:[stCollect({at:'deposito',n:4,r0:80,r1:700,gap:180,timer:180,guards:6,fac:'milicia',item:'Arquivo!',text:'Recolha os <b>arquivos</b>'}),stLose(2),stDrive('pol',{car:null,text:'Leve os arquivos para a <b>Delegacia</b>'})],
+ outro:[[SONIA,'Excelente. Isso aqui vale ouro.'],[CAIO,'Vale ouro pra quem, delegada?'],[SONIA,'Pra justiça, Isaléo. Pra quem mais seria?']]}),
+
+QD('a3_05',{act:3,title:'Máquinas',giver:BENE2,at:'bene',reward:3200,req:['a3_04'],
+ intro:[[BENE2,'O Moura mandou tratores derrubar as cercas dos sitiantes perto da fazenda dele.'],[BENE2,'Gente que planta mandioca há trinta anos. Eu conheço todo mundo.'],[BENE2,'Os tratores tão parados perto do Posto. Quatro. Faz o que você sabe fazer.']],
+ stages:[stWreck({at:'posto',n:4,type:'picape',name:'tratores',color:'#f9a825',hp:260,guards:4,fac:'milicia'}),stLose(2)],
+ outro:[[BENE2,'Os sitiantes vão dormir em paz hoje. Seu pai ia gostar de ver isso.']]}),
+
+QD('a3_06',{act:3,title:'Jogo Duplo',giver:SONIA,at:'pol',reward:3500,req:['a3_05'],
+ intro:[[SONIA,'Tem uma professora na Escola Estadual que viu demais. Ela vai depor contra gente importante.'],[SONIA,'Quero que ela... desapareça. Entendeu?'],[CAIO,'(pensando) Não. Não vou fazer isso. Vou tirar ela de lá antes que alguém faça.']],
+ stages:[stPickup({at:'escola',name:'professora Dalva',shirt:'#f48fb1',onBoard:[CAIO,'Professora, entra. Ninguém vai encostar na senhora.']}),
+   stDrive('radio',{name:'carro',text:'Leve a <b>professora</b> para a Rádio',wanted:2,say:[SONIA,'(rádio) Isaléo! O que você tá fazendo?! Todas as viaturas atrás dele!']})],
+ outro:[[LUCIA,'Ela vai ficar escondida aqui. E vai contar tudo no ar.'],[LUCIA,'A delegada trabalha pro Moura, Isaléo. Agora a gente tem certeza.'],[CAIO,'E agora ela também tem certeza de que eu não trabalho pra ela.']]}),
+
+QD('a3_07',{act:3,title:'Rádio Livre',giver:LUCIA,at:'radio',reward:3500,req:['a3_06'],
+ intro:[[LUCIA,'A professora vai falar ao vivo em dez minutos. O Moura já sabe.'],[LUCIA,'Os milicianos estão vindo. Segura a porta da rádio até o fim da transmissão.']],
+ stages:[stHold({at:'radio',secs:70,r:110,waves:5,n:4,every:12,fac:'milicia',text:'Defenda a <b>Rádio Sertão</b> durante a transmissão'})],
+ outro:[[LUCIA,'Foi ao ar! Mirador inteira ouviu!'],[LUCIA,'(no ar) ...e a professora Dalva confirmou: obras fantasmas, dinheiro desviado, e a delegacia sabia de tudo.']]}),
+
+QD('a3_08',{act:3,title:'A Pista',giver:IRA2,at:'iracema',reward:4000,req:['a3_07'],
+ intro:[[IRA2,'Tem um avião pequeno descendo hoje numa pista de terra no meio do mato. É do Moura.'],[IRA2,'Ele traz dinheiro vivo pra campanha. Quatro malas. Eu quero as quatro.']],
+ stages:[stGo('pista',{text:'Vá até a <b>pista de pouso</b>',r:80}),
+   stKill({at:'pista',n:8,fac:'milicia',text:'Elimine os <b>seguranças</b> da pista',guard:true,r0:80,r1:420}),
+   stCollect({at:'pista',n:4,r0:60,r1:450,gap:120,item:'Mala!',text:'Recolha as <b>malas</b>'}),
+   stLose(3),stDrive('iracema',{car:null,noWanted:true,text:'Leve as malas ao <b>Galpão da Iracema</b>'})],
+ outro:[[IRA2,'Dinheiro de campanha, e a campanha sem dinheiro. Tá ficando bonito.']]}),
+
+QD('a3_09',{act:3,title:'Velhos Amigos',giver:ZECAF,at:'zeca',reward:4000,req:['a3_08'],
+ intro:[[ZECAF,'Isaléo, preciso te contar uma coisa que eu guardei seis anos.'],[ZECAF,'Eu tava com seu pai naquela noite. Era um homem loiro, o Ruço. Capanga do Moura.'],[ZECAF,'Ele ainda dirige uma caminhonete branca. Vai sair agora da Fazenda Moura. Segue ele.']],
+ stages:[stTail({from:'fazenda',to:'ceramica',type:'picape',name:'caminhonete do Ruço',color:'#fafafa',minD:90,maxD:950,speed:165}),
+   stPlant({at:'ceramica',car:'tail',boom:true,verb:'plante a bomba na caminhonete',text:'Plante a <b>bomba</b> na caminhonete do Ruço',guards:3,fac:'milicia'})],
+ outro:[[ZECAF,'A caminhonete voou. Mas o Ruço não tava dentro. Ele saiu cinco minutos antes.'],[ZECAF,'Agora ele sabe que você sabe. Cuidado, garoto.']]}),
+
+QD('a3_10',{act:3,title:'O Diário',giver:PADRE,at:'park',reward:3500,req:['a3_09'],
+ intro:[[PADRE,'Isaléo. Eu batizei você nessa igreja. Seu pai me deixou uma coisa antes de morrer.'],[PADRE,'Um diário. Mas um rapaz entrou aqui ontem e levou. Um viciado que vende tudo pro Moura.'],[PADRE,'Ele anda pela praça. Pelo amor de Deus, sem matar.']],
+ stages:[stChaseFoot({at:'park',name:'Biu',shirt:'#9e9e9e',spd:84,say:[PADRE,'É ele! O de camisa cinza!']}),
+   {text:'Pegue o <b>diário</b>',start(M){const q=M.vars.q;const k=addPickup('package',q.x+20,q.y,{static:true,onTake:()=>{M.vars.got=true}});M.vars.k=k;M.target={x:k.x,y:k.y,r:20,color:'#7dffa1'}},update(M){return!!M.vars.got},auto(M){removeEnt(G.pickups,M.vars.k);M.vars.got=true}},
+   stGo('park',{text:'Devolva o diário ao <b>Padre Zé</b>'})],
+ outro:[[PADRE,'(lendo) "O Moura mandou o Ruço me dar um susto. Se eu não vender, não vai ser só susto."'],[PADRE,'Seu pai sabia, filho. Ele sabia e mesmo assim não vendeu.']],
+ unlockMsg:'Novo: missões do Padre Zé (Z)'}),
+
+QD('a3_11',{act:3,title:'Corrida do Ouro',giver:IRA2,at:'iracema',reward:5000,req:['a3_10'],
+ intro:[[IRA2,'O Moura financia um racha com prêmio em ouro pra comprar a simpatia da molecada.'],[IRA2,'Ganha o ouro dele. Vai ser engraçado.']],
+ stages:stRace({seed:3,R:4600,anchors:7,laps:2,skill:0.94,rivals:4,rivalCars:['unoz','hilux','esportivo']}),
+ outro:[[IRA2,'Ouro do Moura no meu cofre. Mirador inteira tá rindo dele.']]}),
+
+QD('a3_12',{act:3,title:'Ruço',giver:ZECAF,at:'zeca',reward:7000,req:['a3_11'],actEnd:'ATO III CONCLUÍDO',
+ setup(){giveWeapon('smg',120)},
+ intro:[[ZECAF,'O Ruço se escondeu na Cerâmica com os milicianos dele.'],[ZECAF,'Ele foi quem puxou o gatilho, Isaléo. Termina isso.']],
+ stages:[stGo('ceramica',{text:'Vá até a <b>Cerâmica São José</b>',r:60}),
+   stBoss({at:'ceramica',name:'Ruço',fac:'milicia',guards:10,hp:620,armor:100,weapon:'smg',shirt:'#ffe0b2',say:[RUCO,'Seu pai implorou, sabia? Você vai implorar também.']}),
+   stTalk([[RUCO,'(caído) Foi o Moura... ele deu a ordem... e a delegada Sônia sumiu com o inquérito...'],[CAIO,'A Sônia?! Ela nem era delegada naquela época.'],[RUCO,'Era escrivã. Foi o Moura que deu a delegacia pra ela... de presente.']])],
+ outro:[[CAIO,'Seis anos, pai. Seis anos.'],[ZECAF,'O Ruço acabou. Mas o Moura e a delegada continuam soltos.'],[CAIO,'Por pouco tempo.']]}),
+];

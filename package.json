@@ -1,0 +1,18 @@
+{
+  "name": "mirador",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "extract": "node scripts/extract-data.mjs"
+  },
+  "dependencies": {
+    "postprocessing": "6.22.5",
+    "three": "0.128.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}

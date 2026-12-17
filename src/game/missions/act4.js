@@ -1,0 +1,75 @@
+// ================== ATO IV · O DOUTOR ==================
+const ACT4=[
+QD('a4_01',{act:4,title:'Comício',giver:LUCIA,at:'radio',reward:4000,req:['a3_12'],
+ intro:[[LUCIA,'O Moura vai fazer um comício na Praça hoje, com carro de som e tudo.'],[LUCIA,'Ninguém vai ouvir discurso de assassino se o carro de som virar fogueira.']],
+ stages:[stWreck({at:'park',n:2,type:'van',name:'carros de som',color:'#1e88e5',hp:220,guards:4,fac:'milicia'}),stLose(3)],
+ outro:[[LUCIA,'(no ar) O comício do Dr. Abelardo foi cancelado por "problemas técnicos". Que pena.']]}),
+
+QD('a4_02',{act:4,title:'Armadilha',giver:SONIA,at:'pol',reward:3000,req:['a4_01'],
+ intro:[[SONIA,'Isaléo, vamos fazer as pazes. Me encontra no Posto Sertanejo. Sozinho.'],[CAIO,'(pensando) É armadilha. Mas se eu não for, ela vem atrás de mim de qualquer jeito.']],
+ stages:[stGo('posto',{text:'Vá até o <b>Posto Sertanejo</b>'}),
+   stKill({at:'posto',n:6,fac:'milicia',text:'É uma emboscada! Elimine os <b>milicianos</b>',say:[SONIA,'(megafone) Isaléo, você está preso por assalto ao Banco do Sertão!']}),
+   stLose(4,{text:'A polícia chegou com tudo! <b>Despiste a polícia</b>'})],
+ outro:[[CAIO,'(no celular) Delegada, da próxima vez manda mais gente.'],[SONIA,'(no celular) Da próxima vez eu mando o Exército, moleque.']]}),
+
+QD('a4_03',{act:4,title:'Foragido',giver:BENE2,at:'bene',reward:2500,req:['a4_02'],
+ intro:[[BENE2,'Seu rosto tá na televisão, Isaléo. Procurado por assalto.'],[BENE2,'Leva esse Uno velho e se esconde em casa. Não passa perto de viatura.']],
+ stages:[stCar('uno',{at:'bene',name:'Uno velho',color:'#8d6e63'}),stDrive('safe',{name:'Uno velho',text:'Vá para <b>casa</b> sem chamar atenção',wanted:2,noWanted:true})],
+ outro:[[CAIO,'(sozinho) A Sônia controla a polícia. O Moura controla a Sônia. Eu preciso de provas que ninguém consiga sumir.']]}),
+
+QD('a4_04',{act:4,title:'Provas',giver:LUCIA,at:'radio',reward:4500,req:['a4_03'],
+ intro:[[LUCIA,'O notebook do Moura tá no Depósito. Planilhas, conversas, tudo.'],[LUCIA,'Pega e traz pra rádio rápido. Antes que eles percebam e apaguem tudo de longe.']],
+ stages:[stGo('deposito',{text:'Vá até o <b>Depósito Moura</b>',r:60}),
+   stKill({at:'deposito',n:8,fac:'milicia',text:'Elimine os <b>seguranças</b>',guard:true}),
+   {text:'Pegue o <b>notebook</b>',start(M){const s=spot('deposito',10,60);const k=addPickup('package',s.x,s.y,{static:true,onTake:()=>{M.vars.got=true}});M.vars.k=k;M.target={x:k.x,y:k.y,r:20,color:'#7dffa1'}},update(M){return!!M.vars.got},auto(M){removeEnt(G.pickups,M.vars.k);M.vars.got=true}},
+   stDrive('radio',{car:null,timer:150,text:'Leve o notebook para a <b>Rádio</b> antes que apaguem tudo'})],
+ outro:[[LUCIA,'Tá tudo aqui. Cada centavo desviado, cada pagamento pra delegada.'],[LUCIA,'Agora a gente precisa de mais uma coisa: o dinheiro sujo em si.']]}),
+
+QD('a4_05',{act:4,title:'Caixa Dois',giver:IRA2,at:'iracema',reward:6000,req:['a4_04'],
+ intro:[[IRA2,'Um carro-forte leva o caixa dois da campanha do Moura hoje.'],[IRA2,'Para o carro-forte, tira o motorista e traz ele pra mim. Inteiro, se der.']],
+ stages:[stDestroy({type:'blindado',name:'carro-forte',label:'Carro-forte',hp:900,color:'#455a64',cruise:150,text:'Encontre o <b>carro-forte</b>',text2:'Danifique o <b>carro-forte</b> até ele parar',failEsc:'O carro-forte escapou'})],
+ outro:[[IRA2,'Explodiu com dinheiro e tudo? Paciência. Pelo menos o Moura também não fica com ele.'],[IRA2,'Às vezes queimar o dinheiro do inimigo vale mais que guardar.']]}),
+
+QD('a4_06',{act:4,title:'Cabos Eleitorais',giver:DUDU,at:'dudu',reward:3000,req:['a4_05'],
+ intro:[[DUDU,'Isaléo, os capangas do Moura tão ameaçando o povo do bairro pra votar nele.'],[DUDU,'Eles andam a pé, de colete com o número do Moura. Dá uma lição neles.']],
+ stages:[stKill({at:'dudu',n:6,fac:'milicia',weapons:[null,null,'pistol'],text:'Dê uma lição nos <b>cabos eleitorais</b>',r0:200,r1:700})],
+ outro:[[DUDU,'O bairro respirou, mano. Hoje ninguém mandou em voto de ninguém.']]}),
+
+QD('a4_07',{act:4,title:'Interceptação',giver:LUCIA,at:'radio',reward:4500,req:['a4_06'],
+ intro:[[LUCIA,'A Sônia vai encontrar o Moura hoje. A gente precisa de uma foto dos dois juntos.'],[LUCIA,'Ela sai da delegacia daqui a pouco. Segue ela.']],
+ stages:[stTail({from:'pol',to:'fazenda',type:'policia',name:'carro da delegada',color:'#f5f7fa',minD:110,maxD:1000,speed:175}),
+   stPhoto({at:'fazenda',name:'a delegada com o Moura',shirt:'#b0bec5',secs:8,guards:4,fac:'milicia',text:'Fotografe a <b>delegada com o Moura</b>'})],
+ outro:[[LUCIA,'Os dois juntos, na fazenda, trocando um envelope. Isso derruba qualquer um.']]}),
+
+QD('a4_08',{act:4,title:'A Queda da Delegada',giver:IRA2,at:'iracema',reward:6000,req:['a4_07'],
+ intro:[[IRA2,'A delegada tá fugindo da cidade. Sabe que a foto vai sair amanhã.'],[IRA2,'Pega ela antes. Viva. Quero ela confessando na rádio.']],
+ stages:[stDestroy({type:'policia',name:'carro da delegada',label:'Carro da delegada',hp:500,color:'#f5f7fa',min:800,cruise:180,fleeSay:[SONIA,'Você não sabe com quem tá mexendo!']}),
+   stTalk([[SONIA,'(saindo do carro) Tá bom! Tá bom! Eu falo! Eu falo tudo!']]),
+   stPickup({at:'pol',from:'tgt',name:'Delegada Sônia',shirt:'#b0bec5',onBoard:[SONIA,'Me leva pra rádio. Mas me protege do Moura.']}),
+   stDrive('radio',{name:'carro',text:'Leve a delegada para a <b>Rádio</b>',wanted:3,noWanted:false})],
+ outro:[[SONIA,'(no ar) Eu, Sônia Brito, confesso que recebi dinheiro do Dr. Abelardo Moura...'],[LUCIA,'Ao vivo, Mirador. Vocês ouviram.']]}),
+
+QD('a4_09',{act:4,title:'Racha Final',giver:IRA2,at:'iracema',reward:7000,req:['a4_08'],
+ intro:[[IRA2,'Os pilotos do Moura querem uma última corrida. Três voltas. Se você ganhar, eles saem da cidade.']],
+ stages:stRace({seed:4,R:5200,anchors:8,laps:3,skill:0.95,rivals:4,rivalCars:['esportivo','unoz','hilux']}),
+ outro:[[IRA2,'Os pilotos dele foram embora de cabeça baixa. Que dia bonito.']]}),
+
+QD('a4_10',{act:4,title:'Milícia',giver:PIMENTA,at:'arsenal',reward:6000,req:['a4_09'],
+ setup(){giveWeapon('rpg',3)},
+ intro:[[PIMENTA,'O Moura comprou armas pesadas. Estão num depósito da fazenda.'],[PIMENTA,'Te dou três foguetes por conta da casa. Usa com carinho.']],
+ stages:[stGo('fazenda',{text:'Vá até a <b>Fazenda Moura</b>',r:80}),
+   stPlant({at:'fazenda',boom:true,guards:6,fac:'milicia',verb:'plante a bomba no depósito de armas',text:'Plante a <b>bomba</b> no depósito de armas'}),stLose(3)],
+ outro:[[PIMENTA,'Escutei o estouro daqui do arsenal! Hahaha!']]}),
+
+QD('a4_11',{act:4,title:'Debate',giver:LUCIA,at:'radio',reward:5000,req:['a4_10'],
+ intro:[[LUCIA,'Hoje tem debate dos candidatos na rádio. O Moura vai mandar gente pra impedir.'],[LUCIA,'Uma hora e meia de transmissão. Bom, uma hora e meia no rádio, um minuto e meio pra você.']],
+ stages:[stHold({at:'radio',secs:90,r:110,waves:6,n:4,every:12,fac:'milicia',text:'Defenda a <b>Rádio</b> durante o debate'})],
+ outro:[[LUCIA,'O Moura nem apareceu no debate. Os outros candidatos falaram o que quiseram dele.']]}),
+
+QD('a4_12',{act:4,title:'Traição',giver:IRA2,at:'iracema',reward:7000,req:['a4_11'],actEnd:'ATO IV CONCLUÍDO',
+ intro:[[JUN2,'(ligando) Isaléo... desculpa. Eu contei pro Moura onde fica o galpão da Iracema.'],[JUN2,'Eles tão lá agora. Ela tá ferida.'],[CAIO,'Juninho, se ela morrer...']],
+ stages:[stKill({at:'iracema',n:8,fac:'milicia',text:'Expulse os <b>milicianos</b> do galpão'}),
+   stPickup({at:'iracema',name:'Dona Iracema',shirt:'#ff8c42',onBoard:[IRA2,'Demorou, menino... vai, me leva logo...']}),
+   stDrive('hosp',{name:'carro',timer:140,text:'Leve a Iracema ao <b>Hospital</b>, rápido'})],
+ outro:[[IRA2,'(no hospital) Vou sobreviver, Isaléo. Mas agora é você que tem que terminar isso.'],[CAIO,'Amanhã é a eleição. Amanhã acaba.']]}),
+];
