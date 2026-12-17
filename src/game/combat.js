@@ -1,12 +1,17 @@
 // ================== TIROS ==================
+// ponta do cano por arma: à frente, para a direita e altura
+const MUZZLE={pistol:[7.5,0.2,14.3],smg:[8,1.3,14.6],shotgun:[10,1.3,14.3],rifle:[10,1.3,14.6],sniper:[12,1.3,14.5],rpg:[10,2,15.6]};
 function fireBullet(owner,x,y,ang,w,spread){
-  const n=w.pellets||1;
+  const n=w.pellets||1;owner.shotAt=G.clock;
   const mul=owner.pk==='player'?1:NPC_DMG;
   for(let k=0;k<n;k++){
     const a=ang+rnd(-1,1)*(spread!==undefined?spread:w.spread||0);
     G.bullets.push({x,y,px:x,py:y,vx:Math.cos(a)*w.speed,vy:Math.sin(a)*w.speed,life:w.range/w.speed,dmg:w.dmg*mul,owner,rocket:!!w.rocket});
   }
-  part(x,y,Math.cos(ang)*40,Math.sin(ang)*40,0.06,w.rocket?14:9,'rgba(255,230,140,1)','flash');
+  // clarão na ponta do cano (a pé); de dentro do carro, na janela
+  const mz=!owner.car&&MUZZLE[w.snd],ca=Math.cos(ang),sa=Math.sin(ang);
+  part(mz?owner.x+ca*mz[0]-sa*mz[1]:x,mz?owner.y+sa*mz[0]+ca*mz[1]:y,ca*40,sa*40,0.06,w.rocket?14:9,'rgba(255,230,140,1)','flash');
+  if(mz)G.parts[G.parts.length-1].h=mz[2];
   sfx(w.snd||'pistol',x,y,owner.pk==='player'?1:0.55);
   // reação ao barulho
   for(const p of G.peds){
@@ -111,7 +116,7 @@ function killPed(p,src){
   const byP=src&&src.pk==='player';
   if(!p.mission||p.dropCash){
     if(p.pk==='civ'&&Math.random()<0.7)addPickup('cash',p.x+rnd(-6,6),p.y+rnd(-6,6),{amt:rndi(5,45)});
-    if(p.pk==='cop'||p.pk==='gang'){if(p.weapon&&p.weapon!=='fists')addPickup('ammo',p.x+rnd(-6,6),p.y+rnd(-6,6),{weapon:p.weapon,amt:p.weapon==='smg'?40:p.weapon==='shotgun'?8:18});if(Math.random()<0.5)addPickup('cash',p.x+rnd(-8,8),p.y+rnd(-8,8),{amt:rndi(20,90)})}
+    if(p.pk==='cop'||p.pk==='gang'){if(p.weapon&&p.weapon!=='fists')addPickup('ammo',p.x+rnd(-6,6),p.y+rnd(-6,6),{weapon:p.weapon,amt:p.weapon==='smg'?40:p.weapon==='shotgun'?8:p.weapon==='rifle'?30:18});if(Math.random()<0.5)addPickup('cash',p.x+rnd(-8,8),p.y+rnd(-8,8),{amt:rndi(20,90)})}
   }
   if(M&&p.mission===M)M.kills=(M.kills||0)+1;
   if(byP){
@@ -189,12 +194,14 @@ function randomLane(px,py,r0,r1,needOff,filter){
   }
   return null;
 }
+// com 5 estrelas, parte da tropa de choque vem de fuzil
+function swatGun(){return G.wanted>=5&&Math.random()<0.4?'rifle':'smg'}
 function spawnPoliceCar(){
   const pl=G.player.car||G.player;
   const L=randomLane(pl.x,pl.y,650,1300,true);if(!L)return null;
   const swat=G.wanted>=4&&Math.random()<0.45;
   const c=makeCar(swat?'blindado':'policia',L.x,L.y,L.a);
-  const cop=makePed('cop',L.x,L.y,{weapon:swat?'smg':'pistol',hp:swat?120:80,armor:swat?50:0});
+  const cop=makePed('cop',L.x,L.y,{weapon:swat?swatGun():'pistol',hp:swat?120:80,armor:swat?50:0});
   cop.car=c;c.driver=cop;c.crew=1;c.siren=true;c.ai={mode:'police'};
   c.vx=Math.cos(L.a)*200;c.vy=Math.sin(L.a)*200;
   return c;

@@ -5,8 +5,8 @@
 // amortecedor, saltos, capotagem (caixa rígida que tomba sobre as arestas) e batidas com
 // impulso, atrito e momento de inércia.
 const PH={G:98,GRAV:150,GRIP:1.45,BRAKE:1.22,DMAX:0.7,K:95,C:8.5,KR:105,CR:8,KP:90,CP:8.5,STEP:1/120,ACC:0.7};
-const PH_MU={compacto:1,seda:1,esportivo:1.12,muscle:0.96,picape:0.92,van:0.88,taxi:1,policia:1.06,hilux:0.97,unoz:1.06,uno:0.95,moto:1.08,blindado:0.92};
-const PH_RWD={esportivo:1,muscle:1,policia:1,hilux:1,picape:1,van:1,blindado:1};
+const PH_MU={compacto:1,seda:1,esportivo:1.12,muscle:0.96,picape:0.92,van:0.88,taxi:1,policia:1.06,hilux:0.97,sw4:0.98,unoz:1.06,uno:0.95,moto:1.08,blindado:0.92};
+const PH_RWD={esportivo:1,muscle:1,policia:1,hilux:1,sw4:1,picape:1,van:1,blindado:1};
 const PH_GEAR=[0,0.2,0.38,0.56,0.76,1.06],PH_GPOW=[1,0.86,0.75,0.65,0.57];
 function physOf(c){
   if(c.P)return c.P;
@@ -41,7 +41,7 @@ function carPhysics(c,dt){
   if(c._land>55){
     const k=Math.min(1,c._land/260);
     sparks(c.x,c.y,Math.min(14,c._land/22|0));
-    for(let i=0;i<5;i++)part(c.x+rnd(-14,14),c.y+rnd(-14,14),rnd(-40,40),rnd(-40,40),0.8,rnd(8,14),'rgba(150,130,110,0.45)','smoke');
+    for(const f of[-1,1])for(const s of[-1,1])tireDust(c,f,s);
     if(c._land>150)carDamage(c,(c._land-150)*0.25,null);
     if(c.driver&&c.driver.pk==='player'){sfx('crash',c.x,c.y,k*0.8);G.cam.shake=Math.max(G.cam.shake,k*7)}
   }
@@ -56,8 +56,13 @@ function carPhysics(c,dt){
     const L=[rx-fy*w,ry+fx*w],Rr=[rx+fy*w,ry-fx*w];
     if(c.skidL&&dist2(c.skidL[0],c.skidL[1],L[0],L[1])>36){decal({type:'skid',x:c.skidL[0],y:c.skidL[1],x2:L[0],y2:L[1],life:16});decal({type:'skid',x:c.skidR[0],y:c.skidR[1],x2:Rr[0],y2:Rr[1],life:16});c.skidL=L;c.skidR=Rr}
     else if(!c.skidL){c.skidL=L;c.skidR=Rr}
-    if(Math.random()<(c.spin?0.7:0.3))part(rx,ry,rnd(-20,20)-c.vx*0.1,rnd(-20,20)-c.vy*0.1,c.spin?1:0.6,rnd(6,11),'rgba(225,225,225,0.5)','smoke');
+    if(Math.random()<(c.spin?0.4:0.22))tireDust(c,-1,Math.random()<0.5?-1:1);
   }else c.skidL=null;
+}
+// poeira leve e rente ao chão, saindo de um pneu (f: frente/trás, s: lado); cor de terra fora do asfalto
+function tireDust(c,f,s){
+  const fx=Math.cos(c.a),fy=Math.sin(c.a),o=f*c.spec.len*0.31,w=c.spec.moto?0:s*(c.spec.wid/2-3);
+  part(c.x+fx*o-fy*w,c.y+fy*o+fx*w,rnd(-6,6)-c.vx*0.05,rnd(-6,6)-c.vy*0.05,0.45,rnd(2.5,4),(c.sMu||1)<0.9?'rgba(176,140,104,0.2)':'rgba(215,212,206,0.15)','dust');
 }
 function carStep(c,P,h){
   const s=c.spec,ca=Math.cos(c.a),sa=Math.sin(c.a);

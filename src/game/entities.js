@@ -34,6 +34,7 @@ function part(x,y,vx,vy,life,size,color,type){
   const p={x,y,vx,vy,life,max:life,size,colorHex:hex,alpha:al,type,h:8,vh:0,grav:false};
   switch(type){
     case'smoke':p.h=rnd(6,16);p.vh=rnd(14,32);p.vx*=0.35;p.vy*=0.35;break;
+    case'dust':p.h=1.5;p.vh=rnd(3,8);break;
     case'fire':p.h=rnd(4,12);p.vh=rnd(22,48);p.vx*=0.5;p.vy*=0.5;break;
     case'flash':p.h=12;break;
     case'spark':p.h=rnd(6,14);p.vh=rnd(-40,150);p.grav=true;break;

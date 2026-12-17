@@ -189,7 +189,7 @@ function deployCops(c){
   d.state='chase';d.myCar=c;
   c.siren=true;c.copCar=true;c.ai={mode:'parked'};
   for(let k=0;k<crew;k++){
-    const q=makePed('cop',c.x+rnd(-10,10),c.y+rnd(-10,10),{weapon:c.spec.swat?'smg':'pistol',hp:c.spec.swat?120:80,armor:c.spec.swat?50:0});
+    const q=makePed('cop',c.x+rnd(-10,10),c.y+rnd(-10,10),{weapon:c.spec.swat?swatGun():'pistol',hp:c.spec.swat?120:80,armor:c.spec.swat?50:0});
     q.state='chase';q.myCar=c;
   }
 }
@@ -303,8 +303,8 @@ function npcShoot(p,tx,ty){
   const d=dist(p.x,p.y,tx,ty);
   const spr=(w.spread||0.05)+0.06+d*0.00012;
   fireBullet(p,p.x+Math.cos(ang)*12,p.y+Math.sin(ang)*12,ang,w,spr/p.accuracy);
-  p.cool=(w.rate+rnd(0.5,1.0))*(p.weapon==='smg'?0.45:1);
-  if(p.weapon==='smg'){p.burst=(p.burst||0)+1;if(p.burst<4)p.cool=w.rate;else p.burst=0}
+  p.cool=(w.rate+rnd(0.5,1.0))*(p.weapon==='smg'?0.45:p.weapon==='rifle'?0.75:1);
+  if(p.weapon==='smg'||p.weapon==='rifle'){p.burst=(p.burst||0)+1;if(p.burst<(p.weapon==='smg'?4:3))p.cool=w.rate;else p.burst=0}
 }
 function pedSeesPlayer(p,range){
   const pl=G.player,t=pl.car||pl;

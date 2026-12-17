@@ -74,7 +74,7 @@ function updateCarFire(c,dt){
       G.stats.boom++;
       if(c.onDestroy)c.onDestroy(c);
     }
-  }else if(c.hp<c.maxHp*0.3){
-    c.smokeT-=dt;if(c.smokeT<=0){c.smokeT=c.hp<c.maxHp*0.15?0.06:0.14;part(c.x+Math.cos(c.a)*c.spec.len*0.35,c.y+Math.sin(c.a)*c.spec.len*0.35,rnd(-15,15),rnd(-30,-10),1.2,rnd(7,12),c.hp<c.maxHp*0.15?'rgba(40,40,40,0.6)':'rgba(200,200,200,0.5)','smoke')}
+  }else if(c.hp<c.maxHp*0.15){ // aviso discreto de que vai pegar fogo
+    c.smokeT-=dt;if(c.smokeT<=0){c.smokeT=0.2;part(c.x+Math.cos(c.a)*c.spec.len*0.35,c.y+Math.sin(c.a)*c.spec.len*0.35,rnd(-8,8),rnd(-8,8),0.9,rnd(4,6),'rgba(60,60,60,0.25)','smoke')}
   }
 }

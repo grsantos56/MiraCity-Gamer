@@ -36,7 +36,7 @@ function resetRuntime(){
 }
 function newGame(){
   clearSave();
-  G.money=50;G.missionIdx=0;G.finished=false;G.shells=[];G.stats={kills:0,cops:0,stolen:0,boom:0,dist:0,play:0,shells:0};G.time=9*60;G.radioSet=false;
+  G.money=50;G.missionIdx=0;G.finished=false;G.shells=[];G.stats={kills:0,cops:0,stolen:0,boom:0,dist:0,play:0,shells:0};G.time=17*60;G.radioSet=false;
   G.done={};G.career={};G.tapes=[];G.turf=ZONES.map(z=>z.fac);G.storyDone=false;
   resetRuntime();
   G.mode='play';

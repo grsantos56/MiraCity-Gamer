@@ -40,7 +40,7 @@ QD('a5_06',{act:5,title:'Rota de Fuga',giver:LUCIA,at:'radio',reward:6500,req:['
 QD('a5_07',{act:5,title:'Porteira',giver:ZECAF,at:'zeca',reward:8000,req:['a5_06'],
  intro:[[ZECAF,'O Moura se trancou na fazenda com o resto da milícia.'],[ZECAF,'A gente entra junto. Eu, o Pimenta e o Dudu vamos chamar a atenção pela estrada. Você entra pela porteira.']],
  stages:[stGo('fazenda',{text:'Vá até a <b>Fazenda Moura</b>',r:80}),
-   stKill({at:'fazenda',n:14,fac:'milicia',text:'Invada a fazenda: elimine a <b>milícia</b>',guard:true,first:8,weapons:['smg','shotgun','pistol']})],
+   stKill({at:'fazenda',n:14,fac:'milicia',text:'Invada a fazenda: elimine a <b>milícia</b>',guard:true,first:8,weapons:['smg','shotgun','pistol','rifle']})],
  outro:[[ZECAF,'(rádio) A milícia tá correndo pro mato! O Moura tá na casa grande!']]}),
 
 QD('a5_08',{act:5,title:'O Doutor',giver:ZECAF,at:'fazenda',reward:15000,req:['a5_07'],

@@ -20,7 +20,7 @@ function initChars(){
     g.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,80,0),140);return g;
   };
   CHR.geoF=mkGeo('pos','nrm');CHR.geoM=mkGeo('posM','nrmM');
-  rigSetup(CHR,ANIMD,10);
+  addFingers(CHR,ANIMD,CHR.geoM);rigSetup(CHR,ANIMD,10);
   CHR.spdK=L=>0.1*L.h;
   CHR.ready=true;
 }
@@ -115,10 +115,11 @@ function poseClip(R,D,kind,c,hpDiv){
 }
 // ---------- personagens com modelo próprio (Meshy) ----------
 const RIGS={};
-const RIG_H={isaleo:17.8,policial:17.0,kaua:18.2};
+const RIG_H={kayo:18.4,isaleo:17.8,policial:17.0,kaua:18.2};
 function getRig(key){
   if(RIGS[key])return RIGS[key];
   const D=RIGD[key],m=D.mesh,n=m.n,R={key};
+  if(!D.clips){D.clips={};const C=RIGD[D.clipsFrom].clips;for(const k in C)if(!D.skip.includes(k))D.clips[k]=C[k]} // mesmo esqueleto: reaproveita as animações
   const p16=new Int16Array(_b64(m.pos).buffer),n8=new Int8Array(_b64(m.nrm).buffer),u16=new Uint16Array(_b64(m.uv).buffer);
   const P=new Float32Array(n*3),N=new Float32Array(n*3),UV=new Float32Array(n*2);
   for(let i=0;i<n*3;i++){P[i]=p16[i]/D.ps;N[i]=n8[i]/127}
@@ -131,7 +132,7 @@ function getRig(key){
   R.geo=g;
   const tex=new THREE.TextureLoader().load(D.tex);tex.flipY=false;tex.encoding=THREE.sRGBEncoding;tex.anisotropy=2;
   R.mat=new THREE.MeshStandardMaterial({map:tex,skinning:true,roughness:0.8,metalness:0});
-  rigSetup(R,D,D.hs);
+  addFingers(R,D,g);rigSetup(R,D,D.hs);
   R.scale=(RIG_H[key]||18)/D.height;R.spdK=()=>D.k*R.scale;
   return RIGS[key]=R;
 }
@@ -142,6 +143,7 @@ function rigFor(p){
   if(p.pk==='player')k='isaleo';
   else if(p.pk==='cop'&&Math.random()<0.4)k='policial';
   else if(p.pk==='civ'&&Math.random()<0.12&&G.peds.filter(q=>q._rig==='kaua'&&q.alive).length<2)k='kaua';
+  if(!k&&p.pk==='civ'&&Math.random()<0.12&&!G.peds.some(q=>q._rig==='kayo'&&q.alive))k='kayo';
   if(k&&!RIGD[k])k=null;
   return p._rig=k;
 }
@@ -177,9 +179,7 @@ function lookPalette(L){
 function gunMeshGeo(kind){
   const key='g3'+kind;let geo=geoCache.get(key);if(geo)return geo;
   const g=GB(),k=c3('#1d1d1d'),w=c3('#4a3523');
-  if(kind==='gun'){gbBox(g,-0.6,-0.35,-0.3,2.0,0.45,0.3,k);gbBox(g,-0.5,-1.5,-0.28,0.3,-0.35,0.28,k)}
-  else if(kind==='rifle'){gbBox(g,-3.2,-0.5,-0.4,5.2,0.5,0.4,k);gbBox(g,-3.2,-1.4,-0.35,-1.8,0.3,0.35,w);gbBox(g,0.3,-1.6,-0.3,1.0,-0.5,0.3,k)}
-  else{gbBox(g,-5,-0.9,-0.9,6.5,0.9,0.9,c3('#3a4a2a'));gbBox(g,6.5,-1.3,-1.3,8.5,1.3,1.3,c3('#5a6a3a'))}
+  gbBox(g,-5,-0.9,-0.9,6.5,0.9,0.9,c3('#3a4a2a'));gbBox(g,6.5,-1.3,-1.3,8.5,1.3,1.3,c3('#5a6a3a'));gbBox(g,0.95,-2,-0.25,1.45,-0.9,0.25,k);gbBox(g,3.35,-1.9,-0.25,3.85,-0.9,0.25,w);
   geo=gbGeo(g);geoCache.set(key,geo);return geo;
 }
 // ---------- criação ----------
@@ -277,6 +277,7 @@ function updateChar(p,S,dt,lod){
         const up=hitUp?'hitUp':armed?(pistol?'aimP':'aim'):hasGun&&!pistol?'carry':null;
         T[(lc==='idle'?'idle':lc==='walk'?'walk':'run')+(up?'Lo':'')]=1;
         if(up)T[up]=1;
+        if(hitUp&&hasGun){const hold=armed?(pistol?'aimP':'aim'):pistol?null:'carry';if(hold){T.hitUp=0.3;T[hold]=0.7}} // leva o tiro sem largar a arma
       }
     }
     S.target=T;
@@ -294,6 +295,7 @@ function updateChar(p,S,dt,lod){
     const a=S.acts[n];a.setEffectiveWeight(w);if(w===0&&t===0&&a.isRunning()&&n!=='standup')a.stop();
   }
   // atualiza esqueleto (economia de CPU para quem está longe)
+  armRestore(S);
   S.acc+=dt;
   if(lod===0||(S.skip=(S.skip+1)%(lod+1))===0||S.blendT>0){S.mixer.update(S.acc);S.acc=0}
   rdBlend(S,dt);
@@ -303,17 +305,3 @@ function updateChar(p,S,dt,lod){
     S.B('LeftArm').quaternion.slerp(S.R.surL,0.9);S.B('RightArm').quaternion.slerp(S.R.surR,0.9);
   }
 }
-function placeCharGun(p,S){
-  const w=p.weapon&&p.weapon!=='fists'&&p.alive&&!S.rd&&!(p.down>0)&&p.state!=='surrender'?p.weapon:null;
-  const kind=!w?null:w==='rpg'?'rpg':(w==='smg'||w==='shotgun')?'rifle':'gun';
-  if(S.gunKind!==kind){if(S.gun){S.root.remove(S.gun);S.gun=null}if(kind){S.gun=new THREE.Mesh(gunMeshGeo(kind),vcMat);S.gun.castShadow=true;S.root.add(S.gun)}S.gunKind=kind}
-  if(!S.gun)return;
-  const rh=S.B('RightHand'),lh=S.B('LeftHand');
-  S.root.updateMatrixWorld(true);
-  const a=rh.getWorldPosition(_cv1),b=lh.getWorldPosition(_cv2);
-  S.root.worldToLocal(a);S.root.worldToLocal(b);
-  if(kind==='gun'){S.gun.position.copy(a);S.gun.position.y+=0.3;S.gun.quaternion.setFromAxisAngle(_cvZ,S.lowGun?-1.15:0)}
-  else{const d=_cv3.subVectors(b,a);d.y*=0.6;if(d.lengthSq()<1)d.set(1,0,0);d.normalize();if(d.x<0.2){d.x=0.6;d.normalize()}
-    S.gun.position.copy(a).lerp(b,0.35);S.gun.quaternion.setFromUnitVectors(_cvX,d)}
-}
-const _cv1=new THREE.Vector3(),_cv2=new THREE.Vector3(),_cv3=new THREE.Vector3(),_cvX=new THREE.Vector3(1,0,0),_cvZ=new THREE.Vector3(0,0,1);

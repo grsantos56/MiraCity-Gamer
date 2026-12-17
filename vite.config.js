@@ -24,11 +24,13 @@ function miradorGame() {
         this.addWatchFile(file);
         return fs.readFileSync(file, 'utf8');
       }).join('\n\n');
-      const store = path.resolve(root, 'src/data/store.js').replace(/\\/g, '/');
+      const src = (rel) => path.resolve(root, 'src', rel).replace(/\\/g, '/');
       return `
 import * as THREE from 'three';
 import * as POSTPROCESSING from 'postprocessing';
-import { OSMD, BLDD, DEMD, ANIMD, RIGD, M3D, TEXD } from '${store}';
+import { OSMD, BLDD, DEMD, ANIMD, RIGD, M3D, TEXD, GUND } from '${src('data/store.js')}';
+import { T, TG, TR, TS, TB, TSA, TW, TP, TPL, TF, CH, CHP, CRES, hash2, groundNoise, offsetLine, renderChunk } from '${src('ground/draw.js')}';
+import GroundWorker from '${src('ground/worker.js')}?worker';
 
 ${body}
 

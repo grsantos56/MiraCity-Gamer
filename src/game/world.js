@@ -1,8 +1,7 @@
 // ================== MUNDO (Mirador, MA — ruas do OpenStreetMap) ==================
 // escala: 10 unidades = 1 metro
-const T=20;
+// T, TG…TF, hash2 e offsetLine vêm de src/ground/draw.js (usados também pelo worker do chão)
 let MW=0,MH=0,WW=0,WH=0;
-const TG=0,TR=1,TS=2,TB=3,TSA=4,TW=5,TP=6,TPL=7,TF=8;
 let tiles=null,rkind=null,urbanGrid=null;
 const buildings=[];
 const decor=[];
@@ -18,18 +17,6 @@ const RW=[110,100,92,74,66,50,42]; // largura das vias por classe
 const RG={nodes:[],edges:[],grid:new Map(),GC:400,center:{x:0,y:0}};
 
 // ---------- grafo viário ----------
-function offsetLine(pts,off){
-  const out=[];const n=pts.length;
-  for(let i=0;i<n;i++){
-    let nx=0,ny=0;
-    if(i>0){const dx=pts[i][0]-pts[i-1][0],dy=pts[i][1]-pts[i-1][1],l=Math.hypot(dx,dy)||1;nx+=-dy/l;ny+=dx/l}
-    if(i<n-1){const dx=pts[i+1][0]-pts[i][0],dy=pts[i+1][1]-pts[i][1],l=Math.hypot(dx,dy)||1;nx+=-dy/l;ny+=dx/l}
-    const l=Math.hypot(nx,ny)||1;let k=off/l*((i>0&&i<n-1)?2/Math.max(0.6,l):1);
-    if(i===0||i===n-1)k=off/l;
-    out.push([pts[i][0]+nx*k,pts[i][1]+ny*k]);
-  }
-  return out;
-}
 function buildGraph(){
   const D=OSMD;
   for(let i=0;i<D.nodes.length;i+=2)RG.nodes.push({x:D.nodes[i],y:D.nodes[i+1],adj:[],main:false});
@@ -263,25 +250,67 @@ function buildBridges(){
     }
   }
 }
-// tira prédios de cima da rua: empurra para a calçada ou descarta
+const ROAD_GAP=20; // folga mínima entre a parede e a pista (a colisão anda em quadrados de 2 m)
+const roadGap=e=>e.urban?24:ROAD_GAP;
+// distância entre dois segmentos (0 se cruzam)
+function segSegD(a,b,c,d){
+  const o=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  if(o(a,b,c)*o(a,b,d)<0&&o(c,d,a)*o(c,d,b)<0)return 0;
+  return Math.sqrt(Math.min(segD2(a[0],a[1],b[0],b[1],c[0],c[1]),segD2(a[0],a[1],b[0],b[1],d[0],d[1]),segD2(c[0],c[1],d[0],d[1],a[0],a[1]),segD2(c[0],c[1],d[0],d[1],b[0],b[1])));
+}
+// trechos de rua a menos de gap(e) do contorno: fn(e,a,b,quanto falta). Devolve a maior falta.
+function roadHits(P,gap,fn){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,worst=0;for(const p of P){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1])}
+  for(const ei of edgesNear((x0+x1)/2,(y0+y1)/2,Math.max(x1-x0,y1-y0)/2+100)){
+    const e=RG.edges[ei],R=e.hw+gap(e);
+    for(let k=1;k<e.pts.length;k++){
+      const a=e.pts[k-1],b=e.pts[k];
+      if(Math.max(a[0],b[0])<x0-R||Math.min(a[0],b[0])>x1+R||Math.max(a[1],b[1])<y0-R||Math.min(a[1],b[1])>y1+R)continue;
+      let d=inPoly(a[0],a[1],P)?0:Infinity;for(let i=0;i<P.length&&d>0;i++)d=Math.min(d,segSegD(P[i],P[(i+1)%P.length],a,b));
+      if(d<R){worst=Math.max(worst,R-d);if(fn)fn(e,a,b,R-d)}
+    }
+  }
+  return worst;
+}
+// tira casas de cima da rua: empurra para a calçada; se ficar espremida entre duas ruas, encolhe; senão descarta
 function fitToStreet(P){
-  for(let it=0;it<4;it++){
-    let cx=0,cy=0;for(const p of P){cx+=p[0];cy+=p[1]}cx/=P.length;cy/=P.length;
-    let worst=0,wx=0,wy=0;
+  const C=Q=>{let x=0,y=0;for(const p of Q){x+=p[0];y+=p[1]}return[x/Q.length,y/Q.length]};
+  let moved=0;
+  for(let it=0;it<8;it++){
+    const[cx,cy]=C(P);let worst=0,wx=0,wy=0;
     for(let i=0;i<P.length;i++){
       const a=P[i],b=P[(i+1)%P.length];
       for(const v of[a,[(a[0]+b[0])/2,(a[1]+b[1])/2]]){
         const r=nearestRoad(v[0],v[1],260);if(!r)continue;const e=RG.edges[r.e];
-        const need=e.hw+(e.urban?24:12)-r.d;
+        const need=e.hw+roadGap(e)-r.d;
         if(need>worst){let nx=v[0]-r.x,ny=v[1]-r.y,l=Math.hypot(nx,ny);if(l<4){nx=cx-r.x;ny=cy-r.y;l=Math.hypot(nx,ny)||1}worst=need;wx=nx/l;wy=ny/l}
       }
     }
-    if(worst<=2)return P;
-    if(worst>80)return null;
+    if(worst<=2)break;
+    moved+=worst;if(worst>80||moved>200)return null;
     P=P.map(p=>[p[0]+wx*(worst+2),p[1]+wy*(worst+2)]);
+  }
+  const[cx,cy]=C(P),gap=e=>roadGap(e)-4;
+  for(let k=1;k>0.6;k-=0.08){const Q=k===1?P:P.map(p=>[cx+(p[0]-cx)*k,cy+(p[1]-cy)*k]);if(!roadHits(Q,gap))return Q}
+  return null;
+}
+// prédios do mapa real ficam no lugar; só a parte que avança sobre a rua é cortada
+function cutFromStreet(P){
+  const A0=Math.abs(polyArea(P));
+  for(let it=0;it<6;it++){
+    let w=null,wn=0.5;roadHits(P,roadGap,(e,a,b,n)=>{if(n>wn){wn=n;w={e,a,b}}});
+    if(!w)return P;
+    let cx=0,cy=0;for(const p of P){cx+=p[0];cy+=p[1]}cx/=P.length;cy/=P.length;
+    const{e,a,b}=w,l=dist(a[0],a[1],b[0],b[1])||1;let nx=-(b[1]-a[1])/l,ny=(b[0]-a[0])/l;if((cx-a[0])*nx+(cy-a[1])*ny<0){nx=-nx;ny=-ny}
+    const lim=e.hw+roadGap(e)+0.5,D=P.map(p=>(p[0]-a[0])*nx+(p[1]-a[1])*ny-lim),Q=[];
+    for(let i=0;i<P.length;i++){const j=(i+1)%P.length;if(D[i]>=0)Q.push(P[i]);if((D[i]>=0)!==(D[j]>=0)){const t=D[i]/(D[i]-D[j]);Q.push([lerp(P[i][0],P[j][0],t),lerp(P[i][1],P[j][1],t)])}}
+    if(Q.length<3||Math.abs(polyArea(Q))<A0*0.4)return null;
+    P=Q;
   }
   return null;
 }
+// o ponto está na pista (ou a menos de m dela)?
+function onRoad(x,y,m){for(const ei of edgesNear(x,y,80)){const e=RG.edges[ei],R=e.hw+m;for(let k=1;k<e.pts.length;k++){const a=e.pts[k-1],b=e.pts[k];if(segD2(a[0],a[1],b[0],b[1],x,y)<R*R)return true}}return false}
 
 // ---------- geração ----------
 function genWorld(){
@@ -324,7 +353,8 @@ function genWorld(){
     if(!a.b)continue;
     const h=a.kind==='townhall'?78:a.kind==='police'?62:56;
     const wall=a.kind==='police'?'#c9d3e3':a.kind==='townhall'?'#fff6e0':'#f1e6d0',roof=a.kind==='police'?'#24407a':a.kind==='townhall'?'#1f6f5c':'#9a8f80';
-    const b=addBuilding(a.P,h,'special',roof,wall,{label:a.kind==='townhall'?'PREFEITURA':a.kind==='police'?'POLÍCIA':(a.name||'').toUpperCase().slice(0,20),real:true});
+    const P=cutFromStreet(a.P);if(!P)continue;
+    const b=addBuilding(P,h,'special',roof,wall,{label:a.kind==='townhall'?'PREFEITURA':a.kind==='police'?'POLÍCIA':(a.name||'').toUpperCase().slice(0,20),real:true});
     a.bld=b;
   }
   genPlaces(areaPolys,R,rr,pk);
@@ -342,7 +372,7 @@ function genWorld(){
     if(M3D.igreja){
       const dims=M3D.igreja.dims;let Dd=110,Ww=Dd*dims[2];
       const fit=Math.min(1,(Wmax-Wmin-50)/Ww);Dd*=fit;Ww*=fit;
-      const a=Lmax-Dd/2-18,bc=(Wmin+Wmax)/2;
+      const a=Lmax-Dd/2-32,bc=(Wmin+Wmax)/2;
       const x=cx+ux*a+vx*bc,y=cy+uy*a+vy*bc,ang=Math.atan2(-uy,-ux);
       const fx=Math.cos(ang),fy=Math.sin(ang),sx=-fy,sy=fx;
       const poly=[[1,1],[1,-1],[-1,-1],[-1,1]].map(([i,j])=>[x+fx*Dd/2*i+sx*Ww/2*j,y+fy*Dd/2*i+sy*Ww/2*j]);
@@ -355,7 +385,7 @@ function genWorld(){
       for(const b of rows)for(let a=Lmin+55;a<churchEnd-30;a+=92){
         const x=cx+ux*a+vx*b,y=cy+uy*a+vy*b;
         if(!inPoly(x,y,P)||tileAt(x,y)===TR||tileAt(x,y)===TSA||tileAt(x,y)===TB)continue;
-        if(Math.hypot(x-cx,y-cy)<60)continue;
+        if(Math.hypot(x-cx,y-cy)<60||onRoad(x,y,20))continue;
         decor.push({x,y,type:'tree',s:rr(24,30),c:'#4f7a2a',plaza:1});
         const tx=Math.floor(x/T),ty=Math.floor(y/T);tiles[ty*MW+tx]=TB;
       }
@@ -387,14 +417,14 @@ function genWorld(){
     if(PLAZA&&inPoly(x,y,PLAZA.P))continue;
     const u=urbanAt(x,y);
     const p=t===TP?0.5:u>260?0.18:0.42;
-    if(R()>p)continue;
+    if(R()>p||onRoad(x,y,12))continue;
     if(tileAt(x+20,y)===TB||tileAt(x-20,y)===TB||tileAt(x,y+20)===TB||tileAt(x,y-20)===TB)continue;
     const r=R();
     if(r<0.16)decor.push({x,y,type:'palm',s:rr(15,22)});
     else decor.push({x,y,type:'tree',s:u>260?rr(20,32):rr(14,30),c:pk(['#5d7d2c','#4f7a2a','#6b8a34','#3f6b2a','#7a8f3a','#4a6e33'])});
   }
   // postes nas ruas urbanas
-  for(const e of RG.edges){if(!e.urban)continue;let prev=null;for(let s=40;s<e.len-20;s+=300){const p=pointAt(e,s);const o={x:p.x+p.dy*(e.hw+10),y:p.y-p.dx*(e.hw+10),type:'lamp'};if(tileAt(o.x,o.y)===TB){prev=null;continue}decor.push(o);if(prev)prev.next=o;prev=o}}
+  for(const e of RG.edges){if(!e.urban)continue;let prev=null;for(let s=40;s<e.len-20;s+=300){const p=pointAt(e,s);const o={x:p.x+p.dy*(e.hw+10),y:p.y-p.dx*(e.hw+10),type:'lamp'};if(tileAt(o.x,o.y)===TB||onRoad(o.x,o.y,5)){prev=null;continue}decor.push(o);if(prev)prev.next=o;prev=o}}
 }
 function genPlaces(areaPolys,R,rr,pk){
   const C=RG.center;
@@ -431,8 +461,8 @@ function genPlaces(areaPolys,R,rr,pk){
     if(r){const e=RG.edges[r.e];const d=dist(r.x,r.y,cx,cy)||1;nx=(cx-r.x)/d;ny=(cy-r.y)/d;const md=Math.min(d*0.6,e.hw+28);x=r.x+nx*md;y=r.y+ny*md}
     let b=a.bld||null;
     if(!b){ // área sem prédio: constrói um no meio
-      const s=0.62;const P=a.P.map(p=>[cx+(p[0]-cx)*s,cy+(p[1]-cy)*s]);
-      if(polyFree(P,t=>t!==TW&&t!==TR))b=addBuilding(P,a.kind==='hospital'?92:60,'special',a.kind==='hospital'?'#f4f6f7':'#d9d2c3','#ffffff',{label,face:[-nx,-ny]});
+      const s=0.62;const P=cutFromStreet(a.P.map(p=>[cx+(p[0]-cx)*s,cy+(p[1]-cy)*s]));
+      if(P&&polyFree(P,t=>t!==TW&&t!==TR))b=addBuilding(P,a.kind==='hospital'?92:60,'special',a.kind==='hospital'?'#f4f6f7':'#d9d2c3','#ffffff',{label,face:[-nx,-ny]});
     }
     if(b&&!b.face)b.face=[-nx,-ny];if(b&&!b.label)b.label=label;
     const pl={key,label,x,y,b,P:a.P,nx,ny};PLACES[key]=pl;return pl;

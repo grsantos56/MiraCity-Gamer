@@ -21,21 +21,24 @@ const CARS={
   taxi:{name:'Táxi',len:46,wid:24,max:290,acc:220,brake:580,turn:2.5,grip:8.5,hp:150,mass:1.2,taxi:1},
   policia:{name:'Viatura',len:48,wid:25,max:360,acc:300,brake:660,turn:2.75,grip:9,hp:230,mass:1.5,police:1},
   hilux:{name:'Hilux',len:52,wid:24,max:330,acc:250,brake:600,turn:2.35,grip:8.6,hp:260,mass:1.7},
+  sw4:{name:'SW4',len:52,wid:23,max:345,acc:255,brake:620,turn:2.35,grip:8.7,hp:270,mass:1.75},
   unoz:{name:'Uno Zaali',len:37,wid:19,max:370,acc:300,brake:680,turn:2.85,grip:9.3,hp:120,mass:0.95},
   uno:{name:'Uno com escada',len:37,wid:19,max:240,acc:185,brake:540,turn:2.7,grip:8.6,hp:115,mass:0.95},
   moto:{name:'Moto',len:21,wid:8,max:300,acc:280,brake:600,turn:3.3,grip:9.5,hp:80,mass:0.45,moto:1},
   blindado:{name:'Blindado',len:58,wid:28,max:320,acc:240,brake:540,turn:2.15,grip:8.5,hp:520,mass:3,police:1,swat:1},
 };
-const CIV_TYPES=['compacto','compacto','compacto','picape','uno','uno','unoz','unoz','hilux','hilux','moto','moto','moto'];
+const CIV_TYPES=['compacto','compacto','compacto','picape','uno','uno','unoz','unoz','hilux','hilux','sw4','sw4','moto','moto','moto'];
 const CAR_COLORS=['#e74c3c','#3498db','#f1c40f','#ecf0f1','#2c3e50','#16a085','#8e44ad','#d35400','#7f8c8d','#c0392b','#27ae60','#f39c12','#1abc9c','#34495e','#bdc3c7','#ff6fa8','#5dade2'];
 const WEAPONS={
   fists:{name:'Punhos',melee:1,dmg:14,rate:0.38,range:30},
   pistol:{name:'Pistola',dmg:24,rate:0.26,spread:0.035,speed:1050,range:520,snd:'pistol'},
   smg:{name:'Submetralhadora',dmg:14,rate:0.085,spread:0.085,speed:1050,range:460,snd:'smg'},
   shotgun:{name:'Escopeta',dmg:15,pellets:7,rate:0.75,spread:0.22,speed:950,range:300,snd:'shotgun'},
+  rifle:{name:'Fuzil de assalto',dmg:24,rate:0.11,spread:0.045,speed:1250,range:620,snd:'rifle'},
+  sniper:{name:'Fuzil de precisão',dmg:130,rate:1.3,spread:0.004,speed:1900,range:950,snd:'sniper'},
   rpg:{name:'Lança-foguetes',dmg:0,rate:1.1,spread:0.01,speed:560,range:820,rocket:1,snd:'rpg'},
 };
-const WORDER=['fists','pistol','smg','shotgun','rpg'];
+const WORDER=['fists','pistol','smg','shotgun','rifle','sniper','rpg'];
 const SKINS=['#f1c9a5','#e0ac69','#c68642','#8d5524','#5c3a21','#ffdbac'];
 const HAIRS=['#1b1b1b','#3b2314','#6a4e2e','#a0522d','#d4b06a','#2b2b2b','#777'];
 const SHIRTS=['#e74c3c','#3498db','#f1c40f','#ecf0f1','#16a085','#9b59b6','#e67e22','#ff6fa8','#2ecc71','#34495e','#1abc9c','#ffffff'];

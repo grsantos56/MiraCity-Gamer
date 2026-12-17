@@ -2,7 +2,7 @@
 let lastDistT=0;
 function update(dt){
   G.clock+=dt;G.stats.play+=dt;
-  G.time+=dt;if(G.time>=1440)G.time-=1440;
+  G.time+=dt*(G.time>1020&&G.time<1170?0.5:1);if(G.time>=1440)G.time-=1440;
   updatePlayer(dt);
   updateCareers(dt);
   for(const c of G.cars){
@@ -81,5 +81,5 @@ function updateButtons(){
   $('iAlt').style.display=inCar?'none':'';
   $('bRadio').style.display=inCar?'flex':'none';
   $('lFire').textContent=pl.weapon==='fists'&&!inCar?'SOCAR':'ATIRAR';
-  $('lWeap').textContent={fists:'PUNHO',pistol:'PISTOLA',smg:'SMG',shotgun:'ESCOPETA',rpg:'RPG'}[pl.weapon]||'ARMA';
+  $('lWeap').textContent={fists:'PUNHO',pistol:'PISTOLA',smg:'SMG',shotgun:'ESCOPETA',rifle:'FUZIL',sniper:'PRECISÃO',rpg:'RPG'}[pl.weapon]||'ARMA';
 }

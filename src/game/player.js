@@ -53,12 +53,12 @@ function playerFire(){
   pl.a=ang;pl.aimT=0.45;
   fireBullet(pl,pl.x+Math.cos(ang)*14,pl.y+Math.sin(ang)*14,ang,w);
   pl.ammo[pl.weapon]--;pl.fireCd=w.rate;
-  G.cam.shake=Math.max(G.cam.shake,w.rocket?5:pl.weapon==='shotgun'?4:1.2);
+  G.cam.shake=Math.max(G.cam.shake,w.rocket?5:pl.weapon==='shotgun'||pl.weapon==='sniper'?4:1.2);
 }
 function driveBy(){
   const pl=G.player,c=pl.car;if(pl.fireCd>0)return;
   let wk=pl.weapon;
-  if(wk==='fists'){wk=['smg','pistol','shotgun'].find(k=>pl.ammo[k]>0);if(!wk){pl.fireCd=0.5;toast('Sem arma para atirar do carro',1.4);return}}
+  if(wk==='fists'){wk=['smg','pistol','rifle','shotgun','sniper'].find(k=>pl.ammo[k]>0);if(!wk){pl.fireCd=0.5;toast('Sem arma para atirar do carro',1.4);return}}
   if(!(pl.ammo[wk]>0))return;
   const w=WEAPONS[wk];
   const tgt=findTarget(c.x,c.y,CAM.yaw,w.range*0.9,true);

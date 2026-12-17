@@ -51,6 +51,8 @@ function sfx(name,x,y,vol){
     case'pistol':noiseHit(t,0.16,1800,'lowpass',0.7*v);tone(t,160,0.08,'square',0.15*v,null,60);break;
     case'smg':noiseHit(t,0.09,2400,'lowpass',0.5*v);break;
     case'shotgun':noiseHit(t,0.35,900,'lowpass',0.95*v);tone(t,90,0.2,'square',0.2*v,null,40);break;
+    case'rifle':noiseHit(t,0.14,1500,'lowpass',0.75*v);tone(t,120,0.07,'square',0.16*v,null,45);break;
+    case'sniper':noiseHit(t,0.55,1300,'lowpass',1.0*v);tone(t,110,0.25,'square',0.2*v,null,35);break;
     case'rpg':noiseHit(t,0.5,600,'bandpass',0.6*v,1.5);tone(t,220,0.4,'sawtooth',0.12*v,null,80);break;
     case'explode':noiseHit(t,1.3,500,'lowpass',1.0*v);tone(t,70,0.9,'sine',0.6*v,null,30);break;
     case'punch':noiseHit(t,0.08,600,'lowpass',0.6*v);tone(t,120,0.08,'sine',0.4*v,null,60);break;

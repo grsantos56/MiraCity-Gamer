@@ -8,6 +8,7 @@ const FILES = {
   RIGD: 'rigs.json',
   M3D: 'models.json',
   TEXD: 'textures.json',
+  GUND: 'guns.json',
 };
 
 export async function loadData() {
