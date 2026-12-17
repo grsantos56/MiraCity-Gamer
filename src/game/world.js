@@ -13,7 +13,7 @@ const isWalk=t=>t===TS||t===TPL||t===TP||t===TSA||t===TG;
 function tileAt(x,y){const tx=Math.floor(x/T),ty=Math.floor(y/T);if(tx<0||ty<0||tx>=MW||ty>=MH)return TF;return tiles[ty*MW+tx]}
 function tget(tx,ty){if(tx<0||ty<0||tx>=MW||ty>=MH)return TF;return tiles[ty*MW+tx]}
 function solidAt(x,y){return isSolid(tileAt(x,y))}
-const RW=[110,100,92,74,66,50,42]; // largura das vias por classe
+const RW=[128,118,108,94,86,78,72]; // largura das vias por classe (todas cabem via dupla)
 const RG={nodes:[],edges:[],grid:new Map(),GC:400,center:{x:0,y:0}};
 
 // ---------- grafo viário ----------
@@ -25,10 +25,10 @@ function buildGraph(){
     const pts=[[RG.nodes[a].x,RG.nodes[a].y]];for(let k=0;k<mid.length;k+=2)pts.push([mid[k],mid[k+1]]);pts.push([RG.nodes[b].x,RG.nodes[b].y]);
     let len=0;const cum=[0];for(let k=1;k<pts.length;k++){len+=dist(pts[k-1][0],pts[k-1][1],pts[k][0],pts[k][1]);cum.push(len)}
     const w=RW[c],hw=w/2;
-    const ed={a,b,c,s,o,name:n>=0?D.names[n]:'',main:!!main,pts,cum,len,w,hw,idx:RG.edges.length};
-    const lo=o?0:hw*0.5;
+    const ed={a,b,c,s,o:false,name:n>=0?D.names[n]:'',main:!!main,pts,cum,len,w,hw,idx:RG.edges.length};
+    const lo=hw*0.46;
     ed.lf=offsetLine(pts,lo);
-    ed.lb=o?null:offsetLine(pts.slice().reverse(),lo);
+    ed.lb=offsetLine(pts.slice().reverse(),lo);
     RG.edges.push(ed);
     if(main){RG.nodes[a].adj.push(ed.idx);RG.nodes[b].adj.push(ed.idx);RG.nodes[a].main=RG.nodes[b].main=true}
     for(let k=1;k<pts.length;k++){
@@ -196,10 +196,14 @@ function groundH(x,y){
   const fx=clamp(x/HGS,0,HGW-1.001),fy=clamp(y/HGS,0,HGH-1.001),x0=fx|0,y0=fy|0,tx=fx-x0,ty=fy-y0,i=y0*HGW+x0;
   return(HG[i]*(1-tx)+HG[i+1]*tx)*(1-ty)+(HG[i+HGW]*(1-tx)+HG[i+HGW+1]*tx)*ty;
 }
+function deckAt(k){return DK[k]>1} // tabuleiro da ponte (0 = sem ponte)
 function surfH(x,y){
   const fx=clamp(x/HGS,0,HGW-1.001),fy=clamp(y/HGS,0,HGH-1.001),x0=fx|0,y0=fy|0,tx=fx-x0,ty=fy-y0,i=y0*HGW+x0;
-  if(!(DK[i]||DK[i+1]||DK[i+HGW]||DK[i+HGW+1]))return(HG[i]*(1-tx)+HG[i+1]*tx)*(1-ty)+(HG[i+HGW]*(1-tx)+HG[i+HGW+1]*tx)*ty;
-  const v=k=>DK[k]||HG[k];
+  if(!(deckAt(i)||deckAt(i+1)||deckAt(i+HGW)||deckAt(i+HGW+1)))return(HG[i]*(1-tx)+HG[i+1]*tx)*(1-ty)+(HG[i+HGW]*(1-tx)+HG[i+HGW+1]*tx)*ty;
+  // platô da ponte: não mistura com o leito do rio (senão a pista desce com a água)
+  const d0=deckAt(i),d1=deckAt(i+1),d2=deckAt(i+HGW),d3=deckAt(i+HGW+1);
+  let fb=0,n=0;if(d0){fb+=DK[i];n++}if(d1){fb+=DK[i+1];n++}if(d2){fb+=DK[i+HGW];n++}if(d3){fb+=DK[i+HGW+1];n++}fb=n?fb/n:0;
+  const v=k=>deckAt(k)?DK[k]:fb;
   return(v(i)*(1-tx)+v(i+1)*tx)*(1-ty)+(v(i+HGW)*(1-tx)+v(i+HGW+1)*tx)*ty;
 }
 function buildTerrain(){
@@ -234,21 +238,115 @@ function riverDist(x,y,maxR){
   return{d:best,r:br,p:bp};
 }
 function buildBridges(){
+  const DKd=new Float32Array(HGW*HGH);DKd.fill(1e9);
+  const dropAt=(x,y)=>demAt(x,y)-groundH(x,y);
+  const hits=(pts,w)=>{
+    for(const B of BRIDGES){const bw=(B.w+w)*0.5+30;for(const p of pts)for(const q of B.pts)if(dist(p[0],p[1],q[0],q[1])<bw)return true}
+    return false;
+  };
   for(const e of RG.edges){
-    const S=[];for(let s=0;s<=e.len;s+=20){const p=pointAt(e,s);S.push({x:p.x,y:p.y,s,inr:false})}
+    const S=[];for(let s=0;s<=e.len;s+=8){const p=pointAt(e,s);S.push({x:p.x,y:p.y,s,inr:false})}
     let any=false;
-    for(const q of S){const rd=riverDist(q.x,q.y,260);if(rd.r&&rd.d<rd.r.hw+70){q.inr=true;any=true}}
+    for(const q of S){const rd=riverDist(q.x,q.y,280);if(rd.r&&rd.d<rd.r.hw+90){q.inr=true;any=true}}
     if(!any)continue;
     for(let i=0;i<S.length;i++){
       if(!S[i].inr)continue;let j=i;while(j+1<S.length&&S[j+1].inr)j++;
-      const a=Math.max(0,i-1),b=Math.min(S.length-1,j+1);
-      const ha=groundH(S[a].x,S[a].y),hb=groundH(S[b].x,S[b].y);
-      const pts=[];for(let k=a;k<=b;k++){const t=b>a?(k-a)/(b-a):0;const h=lerp(ha,hb,t)+Math.sin(t*Math.PI)*8;pts.push([S[k].x,S[k].y,h])}
-      BRIDGES.push({pts,w:e.w,e:e.idx});
-      for(const[x,y,h]of pts){const R=e.hw+8;for(let jj=Math.floor((y-R)/HGS);jj<=Math.ceil((y+R)/HGS);jj++)for(let ii=Math.floor((x-R)/HGS);ii<=Math.ceil((x+R)/HGS);ii++){if(ii<0||jj<0||ii>=HGW||jj>=HGH)continue;if(dist(ii*HGS,jj*HGS,x,y)<=R){const k=jj*HGW+ii;DK[k]=Math.max(DK[k],h)}}}
+      let a=i,b=j;
+      while(a>0&&dropAt(S[a].x,S[a].y)>5)a--;
+      while(b<S.length-1&&dropAt(S[b].x,S[b].y)>5)b++;
+      a=Math.max(0,a-3);b=Math.min(S.length-1,b+3);
+      const mid=S[(i+j)>>1],rd=riverDist(mid.x,mid.y,280);
+      let ux=S[b].x-S[a].x,uy=S[b].y-S[a].y,ul=Math.hypot(ux,uy)||1;ux/=ul;uy/=ul;
+      const along=(x,y,sx,sy)=>{
+        const out=[];let cx=x,cy=y,vx=sx,vy=sy;
+        for(let n=0;n<40;n++){
+          const nr=nearestRoad(cx+vx*12,cy+vy*12,22);if(!nr)break;
+          let rdx=nr.dir[0],rdy=nr.dir[1],dot=rdx*vx+rdy*vy;if(dot<0){rdx=-rdx;rdy=-rdy;dot=-dot}
+          if(dot<0.75||dist(cx,cy,nr.x,nr.y)<3)break;
+          cx=nr.x;cy=nr.y;vx=rdx;vy=rdy;out.push({x:cx,y:cy});
+          const rr=riverDist(cx,cy,240);
+          if(n>8&&dropAt(cx,cy)<4&&(!rr.r||rr.d>rr.r.hw+110))break;
+        }
+        return out;
+      };
+      const left=along(S[a].x,S[a].y,-ux,-uy),right=along(S[b].x,S[b].y,ux,uy);
+      const spanPts=S.slice(a,b+1);
+      const chain=left.slice().reverse().concat(spanPts,right);
+      const nL=left.length,nS=spanPts.length,nR=right.length;
+      const roadH=p=>{const d=demAt(p.x,p.y),g=groundH(p.x,p.y);return dropAt(p.x,p.y)>8?d:Math.max(d,g)};
+      const dryH=(arr,rev)=>{const pts=rev?arr.slice().reverse():arr;for(const p of pts){if(dropAt(p.x,p.y)<8)return roadH(p)}return roadH(pts[0])};
+      const hA=dryH(chain,false),hB=dryH(chain,true);
+      const midG=groundH(mid.x,mid.y);
+      let deck=Math.max(hA,hB);if(deck-midG<16)deck=midG+16;
+      const i0=nL,i1=nL+nS-1;
+      let pts=[];
+      for(let k=0;k<chain.length;k++){
+        const p=chain[k];let h;
+        if(k<i0){const t=nL>1?k/(nL-1):1;h=lerp(hA,deck,t)}
+        else if(k>i1){const t=nR>1?(k-i1-1)/Math.max(1,nR-1):1;h=lerp(deck,hB,t)}
+        else{const lift=Math.max(0,Math.min(4,(deck-midG-12)*0.2));const u=nS>1?(k-i0)/(nS-1):0.5;h=deck+Math.sin(u*Math.PI)*lift}
+        pts.push([p.x,p.y,h]);
+      }
+      if(pts.length>3){const sm=[pts[0]];for(let k=1;k<pts.length-1;k++)sm.push([(pts[k-1][0]+pts[k][0]+pts[k+1][0])/3,(pts[k-1][1]+pts[k][1]+pts[k+1][1])/3,pts[k][2]]);sm.push(pts[pts.length-1]);pts=sm}
+      if(hits(pts,e.w)||BRIDGES.some(B=>{const p=B.pts[B.pts.length>>1],q=pts[pts.length>>1];return dist(p[0],p[1],q[0],q[1])<240})){i=j;continue}
+      BRIDGES.push({pts,w:e.w,e:e.idx});e.bridge=true;
+      const R=e.hw+30,R2=R*R;
+      for(let k=1;k<pts.length;k++){
+        const A=pts[k-1],B=pts[k];
+        const x0=Math.min(A[0],B[0])-R,x1=Math.max(A[0],B[0])+R,y0=Math.min(A[1],B[1])-R,y1=Math.max(A[1],B[1])+R;
+        for(let jj=Math.floor(y0/HGS);jj<=Math.ceil(y1/HGS);jj++)for(let ii=Math.floor(x0/HGS);ii<=Math.ceil(x1/HGS);ii++){
+          if(ii<0||jj<0||ii>=HGW||jj>=HGH)continue;
+          const px=ii*HGS,py=jj*HGS,d2=segD2(A[0],A[1],B[0],B[1],px,py);if(d2>R2)continue;
+          const dx=B[0]-A[0],dy=B[1]-A[1],l2=dx*dx+dy*dy||1,t=clamp(((px-A[0])*dx+(py-A[1])*dy)/l2,0,1);
+          const h=lerp(A[2],B[2],t)+1.2,k0=jj*HGW+ii,d=Math.sqrt(d2);
+          if(d<DKd[k0]){DKd[k0]=d;DK[k0]=h}
+        }
+        rasterSeg(A[0],A[1],B[0],B[1],e.hw+26,ti=>{if(tiles[ti]===TW)tiles[ti]=TS});
+        rasterSeg(A[0],A[1],B[0],B[1],e.hw,ti=>{tiles[ti]=TR;rkind[ti]=1+e.c});
+      }
       i=j;
     }
   }
+  const fill=new Float32Array(DK);
+  for(let j=1;j<HGH-1;j++)for(let i=1;i<HGW-1;i++){
+    const k=j*HGW+i;if(DK[k]>1)continue;
+    let s=0,c=0;for(const o of[-1,1,-HGW,HGW]){if(DK[k+o]>1){s+=DK[k+o];c++}}
+    if(c>=3)fill[k]=s/c;
+  }
+  DK.set(fill);
+  bridgeRamps();
+}
+// a rua encontra o tabuleiro sem degrau: ergue (ou rebaixa) o chão em rampa de no máximo 11%
+function bridgeRamps(){
+  const S=HGS,W=HGW,n=HGW*HGH,road=new Uint8Array(n),near=new Uint8Array(n);
+  for(const B of BRIDGES)for(const p of B.pts)for(let j=Math.max(1,(p[1]-900)/S|0);j<=Math.min(HGH-2,(p[1]+900)/S|0);j+=1)near.fill(1,j*W+Math.max(1,(p[0]-900)/S|0),j*W+Math.min(W-2,(p[0]+900)/S|0)+1);
+  for(const e of RG.edges){
+    if(!e.main)continue;const R=e.hw+34;
+    for(let k=1;k<e.pts.length;k++){const[ax,ay]=e.pts[k-1],[bx,by]=e.pts[k];
+      const i0=Math.max(1,Math.floor((Math.min(ax,bx)-R)/S)),i1=Math.min(W-2,Math.ceil((Math.max(ax,bx)+R)/S)),j0=Math.max(1,Math.floor((Math.min(ay,by)-R)/S)),j1=Math.min(HGH-2,Math.ceil((Math.max(ay,by)+R)/S));
+      if(!near[((j0+j1)>>1)*W+((i0+i1)>>1)]&&!near[j0*W+i0]&&!near[j1*W+i1])continue;
+      for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)if(segD2(ax,ay,bx,by,i*S,j*S)<R*R)road[j*W+i]=1}
+  }
+  const N8=[-1,1,-W,W,-W-1,-W+1,W-1,W+1],lo=new Float32Array(n).fill(-1e9),hi=new Float32Array(n).fill(1e9),Q=[];
+  const isRoad=k=>road[k]&&!deckAt(k);
+  // os cantos colados ao tabuleiro ficam na altura dele
+  for(let k=W+1;k<n-W-1;k++){if(!isRoad(k))continue;let a=0,c=0;for(const o of N8)if(deckAt(k+o)){a+=DK[k+o];c++}if(c){lo[k]=hi[k]=a/c;Q.push(k)}}
+  const spread=(slope,ok)=>{
+    for(let q=0;q<Q.length&&q<4e6;q++){const k=Q[q];
+      for(let m=0;m<8;m++){const t=k+N8[m],d=slope*S*(m<4?1:1.414);if(t<W||t>=n-W||!ok(t))continue;
+        const a=lo[k]-d,b=hi[k]+d;let up=false;
+        if(a>lo[t]+0.01&&a>HG[t]-0.01){lo[t]=a;up=true}
+        if(b<hi[t]-0.01&&b<HG[t]+0.01){hi[t]=b;up=true}
+        if(up)Q.push(t)}}
+  };
+  const apply=list=>{for(const k of list)if(lo[k]>HG[k]&&hi[k]>=lo[k])HG[k]=lo[k];else if(hi[k]<HG[k])HG[k]=Math.max(hi[k],lo[k])};
+  spread(0.11,isRoad);
+  const R=[...new Set(Q)];apply(R);
+  // aterro: o terreno em volta desce da rua com inclinação suave
+  Q.length=0;for(const k of R){lo[k]=hi[k]=HG[k];Q.push(k)}
+  const side=k=>!road[k]&&!deckAt(k)&&tiles[Math.min(MH-1,(k/W|0)*S/T|0)*MW+Math.min(MW-1,(k%W)*S/T|0)]!==TW;
+  spread(0.5,side);
+  apply([...new Set(Q)].filter(side));
 }
 const ROAD_GAP=20; // folga mínima entre a parede e a pista (a colisão anda em quadrados de 2 m)
 const roadGap=e=>e.urban?24:ROAD_GAP;
@@ -287,7 +385,7 @@ function fitToStreet(P){
       }
     }
     if(worst<=2)break;
-    moved+=worst;if(worst>80||moved>200)return null;
+    moved+=worst;if(worst>120||moved>280)return null;
     P=P.map(p=>[p[0]+wx*(worst+2),p[1]+wy*(worst+2)]);
   }
   const[cx,cy]=C(P),gap=e=>roadGap(e)-4;
@@ -425,6 +523,74 @@ function genWorld(){
   }
   // postes nas ruas urbanas
   for(const e of RG.edges){if(!e.urban)continue;let prev=null;for(let s=40;s<e.len-20;s+=300){const p=pointAt(e,s);const o={x:p.x+p.dy*(e.hw+10),y:p.y-p.dx*(e.hw+10),type:'lamp'};if(tileAt(o.x,o.y)===TB||onRoad(o.x,o.y,5)){prev=null;continue}decor.push(o);if(prev)prev.next=o;prev=o}}
+  buildLights();
+}
+const LIGHT_GREEN=6,LIGHT_YELLOW=1.1,LIGHT_CLEAR=0.7;
+const LIGHT_PHASE=LIGHT_GREEN+LIGHT_YELLOW+LIGHT_CLEAR,LIGHT_CYCLE=LIGHT_PHASE*2;
+// nós do mapa muito próximos formam um cruzamento só (avenidas de pista dupla, esquinas tortas)
+// RG.nodes[i].cl = {nodes, arms:[{ei,u}], x, y, light}
+const boxHw=n=>{let hw=0;for(const ei of n.adj)hw=Math.max(hw,RG.edges[ei].hw);return hw};
+function buildJunctions(){
+  RG.juncs=[];
+  const mk=i=>{const n=RG.nodes[i];return n.cl={nodes:[i],x:n.x,y:n.y}};
+  RG.nodes.forEach((n,i)=>{n.cl=null;if(n.main&&n.adj.length>=3)mk(i)});
+  const L=RG.edges.filter(e=>e.main&&e.a!==e.b&&RG.nodes[e.a].cl&&RG.nodes[e.b].cl).sort((a,b)=>a.len-b.len);
+  for(const e of L){
+    if(e.len>boxHw(RG.nodes[e.a])+boxHw(RG.nodes[e.b])+75)continue;
+    const A=RG.nodes[e.a].cl,B=RG.nodes[e.b].cl;if(A===B)continue;
+    const N=A.nodes.concat(B.nodes);let far=0;for(const p of N)for(const q of N)far=Math.max(far,dist(RG.nodes[p].x,RG.nodes[p].y,RG.nodes[q].x,RG.nodes[q].y));
+    if(far>270)continue;
+    A.nodes=N;for(const k of B.nodes)RG.nodes[k].cl=A;
+    A.x=A.y=0;for(const k of N){A.x+=RG.nodes[k].x/N.length;A.y+=RG.nodes[k].y/N.length}
+  }
+  for(const n of RG.nodes){const K=n.cl;if(!K||K.arms)continue;K.arms=[];RG.juncs.push(K);
+    for(const i of K.nodes)for(const ei of RG.nodes[i].adj){const e=RG.edges[ei],v=e.a===i?e.b:e.a;if(RG.nodes[v].cl!==K||e.len>271)K.arms.push({ei,u:i})}}
+}
+// divide as ruas de um cruzamento em dois grupos: as duas mais alinhadas abrem juntas, as outras depois
+function lightGroups(K){
+  const A=K.arms.map(({ei,u})=>{const e=RG.edges[ei],s=Math.min(e.len*0.6,110),p=pointAt(e,e.a===u?s:e.len-s);return{ei,c:e.c,a:Math.atan2(p.y-K.y,p.x-K.x)}});
+  let b=1e9,pa=A[0],pb=A[1];
+  for(let x=0;x<A.length;x++)for(let y=x+1;y<A.length;y++){const s=Math.PI-Math.abs(angDiff(A[x].a,A[y].a))+(A[x].c+A[y].c)*0.06;if(s<b){b=s;pa=A[x];pb=A[y]}}
+  const grp={};for(const x of A)grp[x.ei]=x===pa||x===pb||Math.min(Math.abs(angDiff(x.a,pa.a)),Math.abs(angDiff(x.a,pb.a)))<0.5?0:1;
+  return grp;
+}
+function lightColor(n,g){
+  if(!n||!n.light)return'none';
+  const t=(G.clock+n.light.off)%LIGHT_CYCLE;
+  const phase=t<LIGHT_PHASE?0:1,local=t%LIGHT_PHASE;
+  if(g!==phase)return'red';
+  if(local<LIGHT_GREEN)return'green';
+  if(local<LIGHT_GREEN+LIGHT_YELLOW)return'yellow';
+  return'red';
+}
+function buildLights(){
+  RG.lights=[];RG.tlights=[];
+  buildJunctions();
+  for(const K of RG.juncs){
+    let urban=0,main=0,hw=0;
+    for(const{ei}of K.arms){const e=RG.edges[ei];if(e.urban)urban++;if(e.c<=3&&e.s!==2)main++;if(e.hw>hw)hw=e.hw}
+    if(!urban||K.arms.length<3||K.arms.length<4&&main<2)continue;
+    if(RG.lights.some(p=>dist(p.x,p.y,K.x,K.y)<260))continue;
+    const L={off:hash2(K.x|0,K.y|0)*LIGHT_CYCLE,stop:hw+38,grp:lightGroups(K)};
+    K.light=L;for(const i of K.nodes)RG.nodes[i].light=L;
+    RG.lights.push(K);
+    for(const{ei,u}of K.arms){
+      const e=RG.edges[ei];if(e.s===2)continue;
+      const atB=e.b===u,w=boxHw(RG.nodes[u]);
+      const s=atB?Math.max(10,e.len-w-20):Math.min(e.len-10,w+20);
+      const p=pointAt(e,s);
+      const dx=atB?p.dx:-p.dx,dy=atB?p.dy:-p.dy;
+      // do lado da pista; se estiver ocupado, tenta o outro lado ou um pouco antes
+      let x=0,y=0,ok=false;
+      for(const[sd,bk]of[[1,0],[-1,0],[1,16],[-1,16],[1,32],[-1,32]]){
+        x=p.x+dy*sd*(e.hw+8)-dx*bk;y=p.y-dx*sd*(e.hw+8)-dy*bk;
+        const t=tileAt(x,y);if(t!==TW&&t!==TB&&!onRoad(x,y,2)){ok=true;break}
+      }
+      if(!ok)continue;
+      RG.tlights.push({x,y,node:u,grp:L.grp[ei]});
+      decor.push({x,y,type:'tlight',s:6});
+    }
+  }
 }
 function genPlaces(areaPolys,R,rr,pk){
   const C=RG.center;
@@ -521,5 +687,10 @@ function buildMapImage(){
   g.lineCap='round';g.lineJoin='round';
   for(const w of OSMD.water){g.strokeStyle='#3a86c8';g.lineWidth=w.k===0?150:52;g.beginPath();for(let k=0;k<w.pts.length;k+=2)k?g.lineTo(w.pts[k],w.pts[k+1]):g.moveTo(w.pts[k],w.pts[k+1]);g.stroke()}
   for(const e of RG.edges){g.strokeStyle=e.s===2?'#b8875c':e.c<=2?'#e8e2d0':'#cfcac0';g.lineWidth=Math.max(e.w*1.3,60);g.beginPath();e.pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke()}
+  for(const B of BRIDGES){
+    g.strokeStyle='#3e4147';g.lineWidth=Math.max(B.w,52);g.beginPath();B.pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();
+    g.strokeStyle='#7f878f';g.lineWidth=Math.max(6,B.w*0.08);g.beginPath();B.pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();
+    g.strokeStyle='#f2c94c';g.lineWidth=5;g.beginPath();B.pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();
+  }
   for(const b of buildings){g.fillStyle=b.kind==='special'||b.label?'#2a2333':'#4a4050';g.beginPath();b.poly.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.fill()}
 }

@@ -86,12 +86,21 @@ export function renderChunk(g,cx,cy,res,env){
     if(e.s===1&&!PP){g.strokeStyle='rgba(255,255,255,0.07)';g.lineWidth=e.w-14;g.setLineDash([6,10]);strokePts(g,e.pts);g.setLineDash([])}
     if(e.s===2){g.strokeStyle='rgba(90,50,25,0.18)';g.lineWidth=8;const off=e.hw*0.45;for(const sd of[-1,1]){strokePts(g,offsetLine(e.pts,off*sd))}}
   }
-  // faixa central
+  // faixa central (via dupla em todas as pistas asfaltadas)
   for(const e of L.edges){
-    if(e.s!==0||e.o)continue;
-    g.strokeStyle=e.c<=1?'#f2c94c':'#e8e3d6';g.lineWidth=4;g.setLineDash(e.c<=1?[]:[50,60]);strokePts(g,e.pts);g.setLineDash([]);
-    if(e.c<=2){g.strokeStyle='rgba(255,255,255,0.75)';g.lineWidth=3;for(const sd of[-1,1])strokePts(g,offsetLine(e.pts,sd*(e.hw-6)))}
+    if(e.s!==0)continue;
+    g.strokeStyle=e.c<=1?'#f2c94c':'#e8e3d6';g.lineWidth=4;g.setLineDash(e.c<=1?[]:[46,56]);strokePts(g,e.pts);g.setLineDash([]);
+    g.strokeStyle='rgba(255,255,255,0.72)';g.lineWidth=3;for(const sd of[-1,1])strokePts(g,offsetLine(e.pts,sd*(e.hw-7)));
+  }
+  // esconde a pista pintada só no vão (onde o tabuleiro está acima do vale)
+  for(const b of L.bridges||[]){
+    g.strokeStyle=PG||'#8a9a4b';g.lineWidth=b.w+44;g.lineCap='round';
+    const H=b.H,Gn=b.G,P=b.P;if(!H||!Gn||H.length!==P.length){strokePts(g,P);continue}
+    for(let i=1;i<P.length;i++){
+      if(Math.max(H[i]-Gn[i],H[i-1]-Gn[i-1])<10)continue;
+      g.beginPath();g.moveTo(P[i-1][0],P[i-1][1]);g.lineTo(P[i][0],P[i][1]);g.stroke();
+    }
   }
   // sombras das árvores
-  for(const o of L.decor){if(o.type==='lamp')continue;const s=o.s;g.fillStyle=o.type==='tree'&&trees?'rgba(0,0,0,0.16)':'rgba(0,0,0,0.2)';g.beginPath();g.arc(o.x+s*0.4,o.y+s*0.35,s*(o.type==='palm'?0.85:1.1),0,TAU);g.fill()}
+  for(const o of L.decor){if(o.type==='lamp'||o.type==='tlight'||!o.s)continue;const s=o.s;g.fillStyle=o.type==='tree'&&trees?'rgba(0,0,0,0.16)':'rgba(0,0,0,0.2)';g.beginPath();g.arc(o.x+s*0.4,o.y+s*0.35,s*(o.type==='palm'?0.85:1.1),0,TAU);g.fill()}
 }

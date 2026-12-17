@@ -82,7 +82,7 @@ $('pGfx').addEventListener('click',()=>{
 });
 $('pHelp').addEventListener('click',()=>{
   $('pExtra').innerHTML='';
-  const rows=[['Andar / dirigir','Arraste no lado esquerdo da tela. No carro: para cima acelera, para baixo freia e dá ré, para os lados vira.'],['Câmera','Arraste no lado direito da tela para olhar em volta. A câmera volta para trás de você sozinha.'],['ATIRAR / SOCAR','Mira automática no inimigo mais próximo. Segure para continuar atirando. Dentro do carro, atira pela janela.'],['ENTRAR / SAIR','Chegue perto de qualquer carro. Se tiver motorista, você o tira do carro.'],['CORRER / FREIO','A pé: corrida. No carro: freio de mão para derrapar.'],['História','São 5 atos. Marcadores com letra são personagens com missão: B Bené, I Iracema, L Lúcia, S Delegada, D Dudu, P Pimenta, Z Zeca/Padre. Várias missões podem estar abertas ao mesmo tempo.'],['Bicos','Marcadores menores (T, R, V, E, Q, K, X, G) começam serviços sem fim: mototáxi, resgate, vigilante, entregas, rachas, contratos, exportação e guerra de território. Cada um tem 100 níveis. Para encerrar, use a pausa ou saia do veículo por 20 segundos.'],['Progresso','Na pausa, toque em Progresso para ver quanto falta para os 100%.'],['Física','Os pneus têm limite de aderência: freie antes das curvas. Se o carro tombar ou capotar, vire o direcional para os lados para balançar e desvirar. Atropelamentos, explosões e quedas de moto derrubam as pessoas de verdade.'],['Estrelas','Crimes chamam a polícia. Fique fora da vista dela até as estrelas sumirem, ou pague a Pintura (P).'],['Mapa','Toque no mapa para marcar um destino; o GPS roxo mostra o caminho.'],['PC','WASD/setas andam, arraste com o mouse no lado direito para girar a câmera, Espaço atira, E entra, Shift corre/freia, Q arma, R rádio, M mapa, P pausa.']];
+  const rows=[['Andar / dirigir','Arraste no lado esquerdo da tela. No carro: para cima acelera, para baixo freia e dá ré, para os lados vira.'],['Câmera','Arraste no lado direito da tela para olhar em volta. A câmera volta para trás de você sozinha.'],['ATIRAR / SOCAR','Mira automática no inimigo mais próximo. Segure para continuar atirando. Dentro do carro, atira pela janela.'],['ENTRAR / SAIR','Chegue perto de qualquer carro. Se tiver motorista, você o tira do carro.'],['CORRER / FREIO','A pé: corrida. No carro: freio de mão para derrapar.'],['História','São 5 atos. Marcadores com letra são personagens com missão: B Bené, I Iracema, L Lúcia, S Delegada, D Dudu, P Pimenta, Z Zeca/Padre. Várias missões podem estar abertas ao mesmo tempo.'],['Bicos','Marcadores menores (T, R, V, E, Q, K, X, G) começam serviços sem fim: mototáxi, resgate, vigilante, entregas, rachas, contratos, exportação e guerra de território. Cada um tem 100 níveis. Para encerrar, use a pausa ou saia do veículo por 20 segundos.'],['Progresso','Na pausa, toque em Progresso para ver quanto falta para os 100%.'],['Física','Os pneus têm limite de aderência: freie antes das curvas. Se o carro tombar ou capotar, vire o direcional para os lados para balançar e desvirar. Atropelamentos, explosões e quedas de moto derrubam as pessoas de verdade.'],['Estrelas','Crimes chamam a polícia. Fique fora da vista dela até as estrelas sumirem, ou pague a Pintura (P).'],['Mapa','Arraste para mover, +/− ou pinça para zoom. Toque para marcar um destino (coordenada e rua). O GPS roxo traça a rota. Eu centra em você, Cidade mostra tudo, Limpar tira o pino. No PC: M abre, roda do mouse zooma, WASD/setas movem, C centra, Del apaga a rota.'],['PC','WASD/setas andam, arraste com o mouse no lado direito para girar a câmera, Espaço atira, E entra, Shift corre/freia, Q arma, R rádio, M mapa, P pausa.']];
   for(const[a,b]of rows){const d=document.createElement('div');d.className='stat';d.style.flexDirection='column';d.style.gap='2px';const s1=document.createElement('b');s1.textContent=a;const s2=document.createElement('span');s2.style.opacity='.85';s2.style.fontWeight='500';s2.textContent=b;d.append(s1,s2);$('pExtra').appendChild(d)}
   try{$('pExtra').scrollIntoView({block:'start',behavior:'smooth'})}catch(e){}
 });
@@ -101,22 +101,12 @@ function toggleMap(){
   if(G.mode!=='play')return;
   const el=$('mapView');
   if(el.style.display==='flex'){el.style.display='none';G.paused=false;return}
-  closeModals();G.paused=true;IN.fire=false;resetJoy();el.style.display='flex';gpsT=0;updateGPS(1);drawFullMap();
+  closeModals();G.paused=true;IN.fire=false;resetJoy();el.style.display='flex';el.offsetHeight;
+  gpsT=0;updateGPS(1);mapFocusPlayer();drawFullMap();mapUpdateChrome();
 }
 $('bMap').addEventListener('click',()=>{audioResume();toggleMap()});
 $('mapClose').addEventListener('click',()=>toggleMap());
-$('mapCanvas').addEventListener('pointerdown',e=>{
-  const r=$('mapCanvas').getBoundingClientRect();
-  const x=(e.clientX-r.left)/r.width*WW,y=(e.clientY-r.top)/r.height*WH;
-  if(G.waypoint&&dist(x,y,G.waypoint.x,G.waypoint.y)<250){G.waypoint=null;toast('Destino removido',1.4)}
-  else{
-    // encaixa no chão andável mais próximo
-    let bx=x,by=y;
-    for(let rr=0;rr<400;rr+=20){let ok=false;for(let a=0;a<TAU;a+=0.5){const px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;const t=tileAt(px,py);if(t===TR||isWalk(t)){bx=px;by=py;ok=true;break}}if(ok)break}
-    G.waypoint={x:bx,y:by,r:34,color:'#c77dff'};toast('Destino marcado no GPS',1.4);
-  }
-  gpsT=0;updateGPS(1);drawFullMap();sfx('click',0,0,1);
-});
+bindMapUi();
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&G.mode==='play'&&!G.paused)togglePause()});
 function showEnding(){
   closeModals();G.paused=true;IN.fire=false;resetJoy();
@@ -189,6 +179,6 @@ function boot2(){
   $('tNew').addEventListener('click',()=>start(()=>newGame()));
   requestAnimationFrame(t=>{last=t;frame(t)});
   prewarm();
-  window.__PS={G,CAM,get M(){return M},startMission,PLACES,MISSIONS,enterCar,exitCar,setMinWanted,teleport:(x,y)=>{const f=G.player.car||G.player;f.x=x;f.y=y;G.cam.x=x;G.cam.y=y}};
+  window.__PS={G,CAM,get M(){return M},startMission,PLACES,MISSIONS,enterCar,exitCar,setMinWanted,BRIDGES,teleport:(x,y)=>{const f=G.player.car||G.player;f.x=x;f.y=y;G.cam.x=x;G.cam.y=y}};
 }
 var AQ_READY=true;

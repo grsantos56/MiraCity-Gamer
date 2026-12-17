@@ -102,7 +102,7 @@ function hurtPed(p,dmg,src,kx,ky){
   p.hp-=dmg;p.kx+=kx||0;p.ky+=ky||0;
   const byP=src&&src.pk==='player';
   if(byP){
-    if(p.pk==='civ'&&p.state!=='fight'){if(Math.random()<0.18&&!p.car&&dmg<30){p.state='fight';p.fleeT=12}else{p.state='flee';p.threat=src;p.fleeT=rnd(7,11)}crimeSeen(1)}
+    if(p.pk==='civ'&&p.state!=='fight'){if(Math.random()<0.18&&!p.car&&dmg<30){p.state='fight';p.fleeT=12;p.threat=src;p.strafe=Math.random()<0.5?1:-1}else{p.state='flee';p.threat=src;p.fleeT=rnd(7,11)}crimeSeen(1)}
     if(p.pk==='cop'){crime(3);setMinWanted(1);if(p.state!=='chase')p.state='chase'}
     if(p.pk==='gang'&&(p.state==='guard'||p.state==='wander')){p.state='attack';alertGroup(p)}
     if(p.onHurt)p.onHurt(p,src);
@@ -178,7 +178,7 @@ function updateWanted(dt){
 
 // ================== POLÍCIA E HELICÓPTERO ==================
 function laneSpot(e,s,fw){
-  const p=pointAt(e,s);const dx=fw?p.dx:-p.dx,dy=fw?p.dy:-p.dy;const off=e.o?0:e.hw*0.5;
+  const p=pointAt(e,s);const dx=fw?p.dx:-p.dx,dy=fw?p.dy:-p.dy;const off=e.hw*0.46;
   const n=e.pts.length;
   return{x:p.x-dy*off,y:p.y+dx*off,a:Math.atan2(dy,dx),ei:e.idx,fw,k:fw?p.k:n-p.k};
 }
@@ -186,7 +186,7 @@ function randomLane(px,py,r0,r1,needOff,filter){
   const set=[...edgesNear(px,py,r1)];
   for(let tries=0;tries<16&&set.length;tries++){
     const e=RG.edges[pick(set)];if(!e.main||(filter&&!filter(e)))continue;
-    const fw=e.o?true:Math.random()<0.5;const s=rnd(20,Math.max(21,e.len-20));
+    const fw=Math.random()<0.5;const s=e.len>300?rnd(120,e.len-120):rnd(20,Math.max(21,e.len-20)); /* longe das esquinas */
     const L=laneSpot(e,s,fw);const d=dist(L.x,L.y,px,py);
     if(d<r0||d>r1)continue;if(needOff&&inView(L.x,L.y,60))continue;
     if(G.cars.some(c=>dist2(c.x,c.y,L.x,L.y)<80*80))continue;
@@ -300,7 +300,10 @@ function spawnTraffic(initial){
   const drv=makePed(cop?'cop':'civ',L.x,L.y,cop?{weapon:'pistol'}:{});
   drv.car=c;c.driver=drv;if(cop)c.crew=1;
   setTraffic(c,L.ei,L.fw,L.k);
-  const v=rnd(60,120);c.vx=Math.cos(L.a)*v;c.vy=Math.sin(L.a)*v;
+  // nasce numa velocidade que dá para parar no cruzamento; colado nele, não nasce
+  extendPath(c);const j=c.ai.J[0],d=j?j.stop-c.spec.len/2-12:1e3;
+  if(d<15){removeEnt(G.cars,c);removeEnt(G.peds,drv);return null}
+  const v=Math.min(rnd(60,120),Math.sqrt(2*TRF.BRK*d));c.vx=Math.cos(L.a)*v;c.vy=Math.sin(L.a)*v;
   return c;
 }
 
@@ -325,7 +328,7 @@ function spawnParked(initial){
   for(let tries=0;tries<8;tries++){
     const set=[...edgesNear(pl.x,pl.y,1000)];if(!set.length)return null;
     const e=RG.edges[pick(set)];if(!e.urban)continue;
-    const s=rnd(30,Math.max(31,e.len-30));const p=pointAt(e,s);const side=Math.random()<0.5?1:-1;
+    if(e.len<330)continue;const s=rnd(140,e.len-140);const p=pointAt(e,s);const side=Math.random()<0.5?1:-1;
     const off=e.hw+10;const x=p.x-p.dy*side*off,y=p.y+p.dx*side*off;
     const d=dist(x,y,pl.x,pl.y);
     if(initial?d<150||d>900:(d<560||d>1000||inView(x,y,60)))continue;
@@ -345,7 +348,8 @@ function manageSpawns(dt){
     const c=G.cars[i];if(c.mission||c===pl.car||c===pl.lastCar)continue;
     const d=dist(c.x,c.y,fx,fy);
     const keep=c.spec.police&&c.driver&&G.wanted>0&&d<2200;
-    if(!keep&&d>(c.dead?1000:1700)&&!inView(c.x,c.y,100)){
+    const jam=c.ai.J&&c.ai.wait>25&&d>450;   // preso há muito tempo, longe dos olhos do jogador
+    if(!keep&&(jam||d>(c.dead?1000:1700))&&!inView(c.x,c.y,100)){
       if(c.driver){c.driver.remove=true}
       G.cars.splice(i,1);
     }

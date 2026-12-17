@@ -25,12 +25,15 @@ const CARS={
   unoz:{name:'Uno Zaali',len:37,wid:19,max:370,acc:300,brake:680,turn:2.85,grip:9.3,hp:120,mass:0.95},
   uno:{name:'Uno com escada',len:37,wid:19,max:240,acc:185,brake:540,turn:2.7,grip:8.6,hp:115,mass:0.95},
   moto:{name:'Moto',len:21,wid:8,max:300,acc:280,brake:600,turn:3.3,grip:9.5,hp:80,mass:0.45,moto:1},
+  pop:{name:'Pop 100',len:20.5,wid:7.5,max:235,acc:210,brake:560,turn:3.3,grip:9.2,hp:70,mass:0.4,moto:1,seat:0.4,seatX:-0.12},
+  gol:{name:'Gol com som',len:41,wid:20,max:325,acc:245,brake:600,turn:2.7,grip:9,hp:135,mass:1.1,som:3},
+  trator:{name:'Trator',len:50,wid:25,max:115,acc:130,brake:420,turn:2.3,grip:8.5,hp:420,mass:3.2},
   blindado:{name:'Blindado',len:58,wid:28,max:320,acc:240,brake:540,turn:2.15,grip:8.5,hp:520,mass:3,police:1,swat:1},
 };
-const CIV_TYPES=['compacto','compacto','compacto','picape','uno','uno','unoz','unoz','hilux','hilux','sw4','sw4','moto','moto','moto'];
+const CIV_TYPES=['compacto','compacto','compacto','picape','uno','uno','unoz','unoz','hilux','hilux','sw4','sw4','moto','moto','pop','pop','pop','gol','gol','trator'];
 const CAR_COLORS=['#e74c3c','#3498db','#f1c40f','#ecf0f1','#2c3e50','#16a085','#8e44ad','#d35400','#7f8c8d','#c0392b','#27ae60','#f39c12','#1abc9c','#34495e','#bdc3c7','#ff6fa8','#5dade2'];
 const WEAPONS={
-  fists:{name:'Punhos',melee:1,dmg:14,rate:0.38,range:30},
+  fists:{name:'Punhos',melee:1,dmg:8,rate:0.36,range:13},
   pistol:{name:'Pistola',dmg:24,rate:0.26,spread:0.035,speed:1050,range:520,snd:'pistol'},
   smg:{name:'Submetralhadora',dmg:14,rate:0.085,spread:0.085,speed:1050,range:460,snd:'smg'},
   shotgun:{name:'Escopeta',dmg:15,pellets:7,rate:0.75,spread:0.22,speed:950,range:300,snd:'shotgun'},

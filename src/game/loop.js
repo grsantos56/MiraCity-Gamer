@@ -14,7 +14,7 @@ function update(dt){
   for(const p of G.peds)updatePed(p,dt);
   for(const c of cs){for(const p of G.peds){if(!p.alive||p.car)continue;const dx=p.x-c.x,dy=p.y-c.y;if(dx*dx+dy*dy<3600)pedCarCollide(p,c)}}
   const ps=G.peds;
-  for(let i=0;i<ps.length;i++){const a=ps[i];if(!a.alive||a.car)continue;for(let j=i+1;j<ps.length;j++){const b=ps[j];if(!b.alive||b.car)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;if(d2<256&&d2>0.01){const d=Math.sqrt(d2),p=(16-d)/2/d;a.x-=dx*p;a.y-=dy*p;b.x+=dx*p;b.y+=dy*p}}}
+  for(let i=0;i<ps.length;i++){const a=ps[i];if(!a.alive||a.car)continue;for(let j=i+1;j<ps.length;j++){const b=ps[j];if(!b.alive||b.car)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;const sep=a.foe===b||b.foe===a?6.2:16;if(d2<sep*sep&&d2>0.01){const d=Math.sqrt(d2),p=(sep-d)/2/d;a.x-=dx*p;a.y-=dy*p;b.x+=dx*p;b.y+=dy*p}}}
   dodgeCars();updateFlow(dt);
   updateBullets(dt);updateParticles(dt);updatePickups(dt);
   managePolice(dt);updateHeli(dt);updateWanted(dt);

@@ -1,5 +1,5 @@
 // ================== PERSONAGENS ANIMADOS ==================
-// Esqueleto e animações: Mixamo (Adobe). Corpo: malha simplificada e recolorida por região.
+// Esqueleto e animações: Mixamo (Adobe). Corpo: malha simplificada e recolorida por região. Jab, cruzado e guarda: Universal Animation Library (Quaternius, CC0).
 const FOOT_K=0.55; // escala de velocidade a pé (casada com o passo das animações)
 const CHR={};
 const REG={face:0,hair:1,torso:2,uarm:3,farm:4,hand:5,pants:6,shin:7,shoe:8,cap:9,lhair:10,eye:11,badge:12,belt:13,brow:14};
@@ -64,6 +64,7 @@ function rigSetup(R,D,hpDiv){
   };
   for(const k in D.clips)mk(k,D.clips[k]);
   mk('aimP',D.clips.aim,bn=>UPPER.includes(bn),'aimP');mk('carry',D.clips.aim,bn=>UPPER.includes(bn),'carry');
+  mk('guardUp',D.clips.guard,bn=>UPPER.includes(bn),'guard');
   const lower=bn=>!UPPER.includes(bn);
   for(const k of['idle','walk','run'])mk(k+'Lo',D.clips[k],lower);
 }
@@ -115,7 +116,7 @@ function poseClip(R,D,kind,c,hpDiv){
 }
 // ---------- personagens com modelo próprio (Meshy) ----------
 const RIGS={};
-const RIG_H={kayo:18.4,isaleo:17.8,policial:17.0,kaua:18.2};
+const RIG_H={kayo:18.4,gabis:18.3,isaleo:17.8,policial:17.0,kaua:18.2};
 function getRig(key){
   if(RIGS[key])return RIGS[key];
   const D=RIGD[key],m=D.mesh,n=m.n,R={key};
@@ -144,6 +145,7 @@ function rigFor(p){
   else if(p.pk==='cop'&&Math.random()<0.4)k='policial';
   else if(p.pk==='civ'&&Math.random()<0.12&&G.peds.filter(q=>q._rig==='kaua'&&q.alive).length<2)k='kaua';
   if(!k&&p.pk==='civ'&&Math.random()<0.12&&!G.peds.some(q=>q._rig==='kayo'&&q.alive))k='kayo';
+  if(!k&&p.pk==='civ'&&Math.random()<0.12&&!G.peds.some(q=>q._rig==='gabis'&&q.alive))k='gabis';
   if(k&&!RIGD[k])k=null;
   return p._rig=k;
 }
@@ -202,7 +204,7 @@ function makeCharMesh(p){
     if(!L.badge)B('Badge').scale.setScalar(0);
   }
   const mixer=new THREE.AnimationMixer(mesh);
-  const S={R,root,body,mesh,mixer,B,acts:{},w:{},gun:null,gunKind:null,shot:null,shotT:0,prevPunch:0,hitSeen:p.hitAt||0,spd:0,px:p.x,py:p.y,loco:'idle',skip:0,acc:0,dead:false,L,idleT:0};
+  const S={R,root,body,mesh,mixer,B,acts:{},w:{},gun:null,gunKind:null,shot:null,shotT:0,atkId:0,rec:null,fist:0,hitSeen:p.hitAt||0,spd:0,px:p.x,py:p.y,loco:'idle',skip:0,acc:0,dead:false,L,idleT:0};
   S.hipH=R.restWP[0].y*body.scale.y;
   root.userData.ch=S;S.rgSeen=p.rgImp?p.rgImp.t:0;
   root.userData.dispose=()=>{mixer.stopAllAction();mixer.uncacheRoot(mesh);if(mesh.skeleton)mesh.skeleton.dispose();if(pal){mat.dispose();pal.dispose()}};   // skeleton.dispose libera a textura de ossos da GPU
@@ -221,6 +223,25 @@ function setDeadPose(S){
   for(const k in S.acts){S.acts[k].stop();S.w[k]=0}
   const a=chAct(S,'standup');a.reset();a.timeScale=-1;a.time=0;a.play();a.setEffectiveWeight(1);S.w.standup=1;a.paused=true;
   S.mixer.update(0);
+}
+// ---------- reação ao golpe ----------
+// inclina coluna, pescoço e cabeça na direção do empurrão, por cima de qualquer animação
+const REC_B=[['Spine1',0.16],['Spine2',0.2],['Neck',0.22],['Head',0.3]],REC_P=['Hips','Spine'],_rcQ=[0,1,2,3].map(()=>new THREE.Quaternion()),_rcA=new THREE.Vector3();
+function recoilRestore(S){if(S.recOn){REC_B.forEach((b,i)=>S.B(b[0]).quaternion.copy(S.recQ[i]));S.recOn=false}}
+function recoilApply(S,dt,hold){
+  const r=S.rec;if(!hold)r.t+=dt;
+  if(r.t>0.42){S.rec=null;return}
+  const e=r.t<0.06?r.t/0.06:Math.pow(1-(r.t-0.06)/0.36,2);     // vai rápido, volta devagar
+  if(!S.recQ)S.recQ=REC_B.map(()=>new THREE.Quaternion());
+  _rcA.set(r.x,0,r.z).normalize();                             // eixo: cima × empurrão
+  const W=_rcQ[0].identity();for(const n of REC_P)W.multiply(S.B(n).quaternion);
+  REC_B.forEach((b,i)=>{
+    const q=S.B(b[0]).quaternion;S.recQ[i].copy(q);
+    _rcQ[1].setFromAxisAngle(_rcA,b[1]*r.k*e);
+    q.premultiply(W).premultiply(_rcQ[1]).premultiply(_rcQ[2].copy(W).invert());
+    W.multiply(q);
+  });
+  S.recOn=true;
 }
 // ---------- atualização por quadro ----------
 function updateChar(p,S,dt,lod){
@@ -249,14 +270,19 @@ function updateChar(p,S,dt,lod){
     const fight=isPl?p.aimT>-1.2:(p.state==='attack'||p.state==='fight'||p.state==='chase')&&p.sees&&(p.pk!=='cop'||G.wanted>=2);
     const armed=hasGun&&fight;S.lowGun=hasGun&&!fight;
     // golpe (soco/chute)
-    if(p.punchT>0&&p.punchT>S.prevPunch+0.05){
-      const r=Math.random(),nm=isPl?(r<0.5?'jab':r<0.8?'elbow':'kick'):(r<0.7?'jab':'elbow');
-      const a=chAct(S,nm);a.reset();a.timeScale=1.35;a.play();S.shot=nm;S.shotT=S.R.clips[nm].duration/1.35;
-    }
-    S.prevPunch=p.punchT;
+    // a animação segue o relógio do golpe (p.atk.t): o punho chega no quadro em que o dano acontece
+    if(p.atk){
+      const nm=p.atk.name,a=chAct(S,nm);
+      if(S.atkId!==p.atk.id){S.atkId=p.atk.id;a.reset();a.timeScale=1e-5;a.play();S.shot=nm;S.shotT=9}
+      a.time=Math.min(p.atk.t*p.atk.mv.ts,S.R.clips[nm].duration-0.001);
+    }else if(S.shot&&MOVES[S.shot])S.shot=null;
     // levou dano
     if(p.hitAt&&p.hitAt!==S.hitSeen){S.hitSeen=p.hitAt;
-      if(!S.shot||S.shot==='hit'||S.shot==='hitUp'){const still=S.spd<6&&!armed,nm=still?'hit':'hitUp';const a=chAct(S,nm);a.reset();a.timeScale=1.5;a.time=still?0.1:0.12;a.play();S.shot=nm;S.shotT=0.55}
+      const hm=p.hitMel;p.hitMel=null;
+      if(hm){ // golpe: o tronco cede na direção do empurrão; os fortes fazem cambalear
+        const r=Math.atan2(hm.uy,hm.ux)-p.a;S.rec={t:0,k:hm.k,x:Math.cos(r),z:Math.sin(r)};
+        if(hm.heavy&&!p.atk){const a=chAct(S,'hit');a.reset();a.timeScale=1.35;a.time=0.1;a.play();S.shot='hit';S.shotT=0.7}
+      }else if(!S.shot||S.shot==='hit'||S.shot==='hitUp'){const still=S.spd<6&&!armed,nm=still?'hit':'hitUp';const a=chAct(S,nm);a.reset();a.timeScale=1.5;a.time=still?0.1:0.12;a.play();S.shot=nm;S.shotT=0.55}
     }
     if(S.shot){S.shotT-=dt;if(S.shotT<=0||(S.shot==='standup'&&S.spd>6))S.shot=null}
     // locomoção
@@ -266,15 +292,16 @@ function updateChar(p,S,dt,lod){
     const lc=S.loco;
     const T={};
     const natW=S.R.clips.walk.spd*sc,natR=S.R.clips.run.spd*sc,natF=S.R.clips.rifle.spd*sc;
-    if(S.shot==='hit'||S.shot==='jab'||S.shot==='elbow'||S.shot==='kick'||S.shot==='standup')T[S.shot]=1;
+    if(FULL_BODY[S.shot])T[S.shot]=1;
     else{
-      const hitUp=S.shot==='hitUp',C=S.R.clips;
-      S.idleT=(lc==='idle'&&!hitUp)?S.idleT+dt:0;
-      if(armed&&!pistol&&lc==='run'&&C.runShoot&&!hitUp)T.runShoot=1;
+      const hitUp=S.shot==='hitUp',C=S.R.clips,guard=S.guard=!hasGun&&fighting(p)&&p.state!=='surrender'&&p.state!=='flee';
+      S.idleT=(lc==='idle'&&!hitUp&&!guard)?S.idleT+dt:0;
+      if(guard&&!hitUp&&lc==='idle')T.guard=1;
+      else if(armed&&!pistol&&lc==='run'&&C.runShoot&&!hitUp)T.runShoot=1;
       else if(lc==='idle'&&S.idleT>7&&!hitUp&&(hasGun?(C.quickdraw&&pistol):C.crouch))T[hasGun?'quickdraw':'crouch']=1;
       else if(armed&&!pistol&&lc==='walk'&&sp>17&&!hitUp)T.rifle=1;
       else{
-        const up=hitUp?'hitUp':armed?(pistol?'aimP':'aim'):hasGun&&!pistol?'carry':null;
+        const up=hitUp?'hitUp':armed?(pistol?'aimP':'aim'):hasGun&&!pistol?'carry':guard&&(lc!=='run'||p.foe)?'guardUp':null;
         T[(lc==='idle'?'idle':lc==='walk'?'walk':'run')+(up?'Lo':'')]=1;
         if(up)T[up]=1;
         if(hitUp&&hasGun){const hold=armed?(pistol?'aimP':'aim'):pistol?null:'carry';if(hold){T.hitUp=0.3;T[hold]=0.7}} // leva o tiro sem largar a arma
@@ -282,23 +309,28 @@ function updateChar(p,S,dt,lod){
     }
     S.target=T;
     // velocidade de reprodução
-    for(const k of['walk','walkLo'])if(S.acts[k])S.acts[k].timeScale=clamp(sp/natW,0.6,1.7);
+    // em guarda, recuando: o passo anda para trás
+    const bk=S.guard&&(p.svx||0)*Math.cos(p.a)+(p.svy||0)*Math.sin(p.a)<-3?-1:1;
+    for(const k of['walk','walkLo'])if(S.acts[k])S.acts[k].timeScale=clamp(sp/natW,0.6,1.7)*bk;
     for(const k of['run','runLo'])if(S.acts[k])S.acts[k].timeScale=clamp(sp/natR,0.7,2.1);
     if(S.acts.rifle)S.acts.rifle.timeScale=clamp(sp/natF,0.6,1.8);
     if(S.acts.runShoot)S.acts.runShoot.timeScale=clamp(sp/(S.R.clips.runShoot.spd*sc),0.7,2.2);
   }
   // pesos (transição suave)
-  const T=S.target,k=Math.min(1,dt*(S.shot?16:10));
+  const T=S.target,k=Math.min(1,dt*(p.atk?24:S.shot?16:10));
   for(const n in T){const a=chAct(S,n);if(!a.isRunning()&&!(S.dead&&n==='standup')){const s=SYNC[n];if(s&&S.acts[s]&&S.acts[s].isRunning())a.time=S.acts[s].time;a.enabled=true;a.paused=false;a.play()}}
   for(const n in S.acts){
     const t=T[n]||0;let w=S.w[n]||0;w+=(t-w)*k;if(t===0&&w<0.01)w=0;S.w[n]=w;
     const a=S.acts[n];a.setEffectiveWeight(w);if(w===0&&t===0&&a.isRunning()&&n!=='standup')a.stop();
   }
   // atualiza esqueleto (economia de CPU para quem está longe)
-  armRestore(S);
+  armRestore(S);recoilRestore(S);
   S.acc+=dt;
   if(lod===0||(S.skip=(S.skip+1)%(lod+1))===0||S.blendT>0){S.mixer.update(S.acc);S.acc=0}
   rdBlend(S,dt);
+  if(S.rec)recoilApply(S,dt,p.hs>0);
+  // punhos fechados na briga
+  {const t=!S.gunKind&&p.alive&&fighting(p)?1:0;if(S.fist!==t&&!S.gunKind){S.fist=t;const k=S.R.key?1:0.6;for(const s of['Left','Right'])curl(S,s,t?1.45:0.22*k,t?1.5:0.3*k)}}
   if(S.riding&&!dead){for(const n in S.R.ride){const b=S.B(n);if(b)b.quaternion.copy(S.R.ride[n])}S.B('Hips').position.copy(S.R.hipRest)}
   // rendição / preso: braços para cima
   if(p.alive&&(p.state==='surrender'||(isPl&&G.deadKind==='busted'))){

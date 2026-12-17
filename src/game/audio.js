@@ -56,6 +56,9 @@ function sfx(name,x,y,vol){
     case'rpg':noiseHit(t,0.5,600,'bandpass',0.6*v,1.5);tone(t,220,0.4,'sawtooth',0.12*v,null,80);break;
     case'explode':noiseHit(t,1.3,500,'lowpass',1.0*v);tone(t,70,0.9,'sine',0.6*v,null,30);break;
     case'punch':noiseHit(t,0.08,600,'lowpass',0.6*v);tone(t,120,0.08,'sine',0.4*v,null,60);break;
+    case'punchH':noiseHit(t,0.12,380,'lowpass',0.85*v);noiseHit(t,0.03,2200,'highpass',0.16*v);tone(t,85,0.13,'sine',0.55*v,null,42);break;
+    case'block':noiseHit(t,0.06,900,'bandpass',0.4*v,1);break;
+    case'whoosh':noiseHit(t,0.11,1100,'bandpass',0.16*v,1.2);break;
     case'hit':noiseHit(t,0.12,500,'lowpass',0.6*v);break;
     case'crash':noiseHit(t,0.35,1200,'bandpass',0.8*v,0.8);noiseHit(t,0.2,3000,'highpass',0.25*v);break;
     case'horn':tone(t,392,0.35,'square',0.09*v);tone(t,494,0.35,'square',0.07*v);break;
@@ -90,17 +93,24 @@ function audioUpdate(dt){
   const sv=best<1000&&!G.paused?0.06*(1-best/1000):0;
   AU.siren.g.gain.setTargetAtTime(sv,t,0.1);
   AU.siren.o.frequency.setTargetAtTime(700+260*Math.sin(sirenPhase*TAU*0.7),t,0.03);
-  // rádio só dentro do carro
-  const mv=(c&&AU.station>0&&!G.paused&&AU.on)?0.42:0;
+  // rádio dentro do carro; na rua, o paredão de som do carro mais próximo
+  if(c&&c.spec.som)c.mudo=AU.station===0;
+  let mv=0;AU.play=0;
+  if(!G.paused&&AU.on){
+    if(c&&AU.station>0){AU.play=AU.station;mv=c.spec.som?0.6:0.42}
+    else{let o=null,bd=SOM_R;for(const k of G.cars)if(k.spec.som&&!k.dead&&!k.mudo&&k!==c){const d=dist(k.x,k.y,G.cam.x,G.cam.y);if(d<bd){bd=d;o=k}}
+      if(o){AU.play=o.spec.som;mv=0.5*(1-bd/SOM_R)**2*(c?0.5:1)}}
+  }
   AU.music.gain.setTargetAtTime(mv,t,0.25);
 }
 // ---------- rádio ----------
+const SOM_R=520; // alcance do paredão (52 m)
 const NOTE=n=>440*Math.pow(2,(n-69)/12);
 function musicTick(){
-  if(!AU.ctx||AU.station===0)return;
-  const ctx=AU.ctx;const bpm=[0,118,100,128][AU.station];const st=60/bpm/4;
+  const sn=AU.play||0;if(!AU.ctx||!sn)return;
+  const ctx=AU.ctx;const bpm=[0,118,100,128][sn];const st=60/bpm/4;
   if(AU.nextNote<ctx.currentTime-0.2)AU.nextNote=ctx.currentTime+0.05;
-  while(AU.nextNote<ctx.currentTime+0.15){playStep(AU.station,AU.step,AU.nextNote,st);AU.step=(AU.step+1)%128;AU.nextNote+=st}
+  while(AU.nextNote<ctx.currentTime+0.15){playStep(sn,AU.step,AU.nextNote,st);AU.step=(AU.step+1)%128;AU.nextNote+=st}
 }
 function kick(t,v){const o=AU.ctx.createOscillator();o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(42,t+0.18);const g=AU.ctx.createGain();env(g,t,0.002,v,0.28);o.connect(g);g.connect(AU.music);o.start(t);o.stop(t+0.35)}
 function playStep(s,step,t,st){

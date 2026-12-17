@@ -8,7 +8,7 @@ function laneNear(x,y,minD){
   for(let r=1200;r<=20000&&cand.length<6;r*=2){
     for(const ei of edgesNear(x,y,r)){
       const e=RG.edges[ei];if(!e.main||e.c>5)continue;
-      for(let s=30;s<e.len-30;s+=60)for(const fw of e.o?[true]:[true,false]){const L=laneSpot(e,s,fw);const d=dist(L.x,L.y,x,y);if(d<(minD||0)||d>r)continue;cand.push([d,L])}
+      for(let s=30;s<e.len-30;s+=60)for(const fw of[true,false]){const L=laneSpot(e,s,fw);const d=dist(L.x,L.y,x,y);if(d<(minD||0)||d>r)continue;cand.push([d,L])}
     }
   }
   cand.sort((a,b)=>a[0]-b[0]);

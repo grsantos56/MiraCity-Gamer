@@ -112,7 +112,7 @@ function holdFor(S,name,sc){
   return c[key]=o;
 }
 const _gh={o:new THREE.Vector3(),d:new THREE.Vector3(),o2:new THREE.Vector3(),d2:new THREE.Vector3(),q:new THREE.Quaternion(),t:new THREE.Vector3(),h:new THREE.Quaternion(),pr:new THREE.Vector3(-0.75,-1,-0.15),pl:new THREE.Vector3(0.45,-1,0),x:new THREE.Vector3(1,0,0),y:new THREE.Vector3(0,1,0),z:new THREE.Vector3(0,0,1),ry:new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2),a:new THREE.Vector3(),b:new THREE.Vector3()};
-const FULL_BODY={hit:1,jab:1,elbow:1,kick:1,standup:1};
+const FULL_BODY={hit:1,jab:1,cross:1,elbow:1,kick:1,standup:1};
 function placeCharGun(p,S,dt){
   const busted=p.pk==='player'&&G.deadKind==='busted';
   const w=p.weapon&&p.weapon!=='fists'&&p.alive&&!busted&&!S.rd&&!S.riding&&!(p.down>0)&&p.state!=='surrender'?p.weapon:null;

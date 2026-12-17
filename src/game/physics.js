@@ -4,9 +4,9 @@
 // transferência de peso, freio com limite de atrito (ABS), marchas, suspensão com mola e
 // amortecedor, saltos, capotagem (caixa rígida que tomba sobre as arestas) e batidas com
 // impulso, atrito e momento de inércia.
-const PH={G:98,GRAV:150,GRIP:1.45,BRAKE:1.22,DMAX:0.7,K:95,C:8.5,KR:105,CR:8,KP:90,CP:8.5,STEP:1/120,ACC:0.7};
-const PH_MU={compacto:1,seda:1,esportivo:1.12,muscle:0.96,picape:0.92,van:0.88,taxi:1,policia:1.06,hilux:0.97,sw4:0.98,unoz:1.06,uno:0.95,moto:1.08,blindado:0.92};
-const PH_RWD={esportivo:1,muscle:1,policia:1,hilux:1,sw4:1,picape:1,van:1,blindado:1};
+const PH={G:98,GRAV:150,GRIP:1.45,BRAKE:1.22,DMAX:0.98,K:95,C:8.5,KR:105,CR:8,KP:90,CP:8.5,STEP:1/120,ACC:0.7};
+const PH_MU={compacto:1,seda:1,esportivo:1.12,muscle:0.96,picape:0.92,van:0.88,taxi:1,policia:1.06,hilux:0.97,sw4:0.98,gol:1,pop:1.04,trator:0.95,unoz:1.06,uno:0.95,moto:1.08,blindado:0.92};
+const PH_RWD={esportivo:1,muscle:1,policia:1,hilux:1,sw4:1,trator:1,picape:1,van:1,blindado:1};
 const PH_GEAR=[0,0.2,0.38,0.56,0.76,1.06],PH_GPOW=[1,0.86,0.75,0.65,0.57];
 function physOf(c){
   if(c.P)return c.P;
@@ -117,7 +117,7 @@ function carStep(c,P,h){
     aL=(vf-vf0)/h;
     // ---- direção: geometria (bicicleta) limitada pela aderência da frente ----
     const sp=Math.abs(vf);
-    const delta=st*PH.DMAX/(1+sp/240);
+    const delta=st*PH.DMAX/(1+sp/380);
     let wk=vf*Math.tan(delta)/P.Lb;
     const latF=mu*PH.GRIP*PH.G*(1-wt);
     if(Math.abs(wk)*sp>latF)wk=Math.sign(wk)*latF/Math.max(sp,1);
@@ -125,8 +125,8 @@ function carStep(c,P,h){
     const latR=mu*PH.GRIP*PH.G*(1+wt)*(hb?0.42:(spin&&P.rwd?0.68:1));
     const lat=(latF+latR)*0.5;
     // os pneus só conseguem girar o carro com um torque limitado
-    const ya=lat*P.Lb*0.75/P.k2y;
-    const kY=hb?2:7.5*(1-0.65*slide);
+    const ya=lat*P.Lb*1.05/P.k2y;
+    const kY=hb?2.6:10.5*(1-0.55*slide);
     let dav=(wk-c.av)*(1-Math.exp(-kY*h));dav=clamp(dav,-ya*h,ya*h);
     c.av+=dav;
     if(hb&&sp>40)c.av+=st*Math.sign(vf)*2.6*h*Math.min(1.2,sp/160);

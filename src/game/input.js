@@ -36,6 +36,7 @@ bindBtn('bRadio',()=>nextStation());
 const KEYMAP={w:'u',arrowup:'u',s:'d',arrowdown:'d',a:'l',arrowleft:'l',d:'r',arrowright:'r'};
 window.addEventListener('keydown',e=>{
   if(G.mode!=='play')return;
+  if(mapIsOpen()){handleMapKey(e);e.preventDefault();return}
   const k=e.key.toLowerCase();
   if(KEYMAP[k]){IN.keys[KEYMAP[k]]=true;e.preventDefault()}
   if(e.repeat)return;

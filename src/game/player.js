@@ -26,19 +26,6 @@ function findTarget(x,y,facing,range,wide){
   if(G.heli)consider(G.heli,G.heli.x,G.heli.y,true);
   return best;
 }
-function punch(){
-  const pl=G.player;pl.punchT=0.2;pl.fireCd=WEAPONS.fists.rate;
-  let best=null,bd=48;
-  for(const p of G.peds){if(!p.alive||p===pl||p.car)continue;const d=dist(pl.x,pl.y,p.x,p.y);if(d<bd){bd=d;best=p}}
-  if(best)pl.a=Math.atan2(best.y-pl.y,best.x-pl.x);
-  const fx=Math.cos(pl.a),fy=Math.sin(pl.a);let hit=false;
-  for(const p of G.peds){
-    if(!p.alive||p===pl||p.car)continue;
-    const rx=p.x-pl.x,ry=p.y-pl.y,f=rx*fx+ry*fy,l=Math.abs(-rx*fy+ry*fx);
-    if(f>0&&f<32&&l<17){hurtPed(p,WEAPONS.fists.dmg,pl,fx*170,fy*170);hit=true}
-  }
-  sfx(hit?'punch':'click',pl.x,pl.y,hit?1:0.3);
-}
 function playerFire(){
   const pl=G.player;if(pl.fireCd>0)return;
   const w=WEAPONS[pl.weapon];
@@ -83,7 +70,7 @@ function enterCar(c,silent){
   if(c.driver&&c.driver!==pl){
     const d=c.driver;const cr=c.crew;
     c.crew=0;bailOut(c,false);
-    if(d.pk==='civ'){if(Math.random()<0.2){d.state='fight';d.fleeT=10}else{d.state='flee';d.fleeT=8;d.threat=pl}crimeSeen(2)}
+    if(d.pk==='civ'){if(Math.random()<0.2){d.state='fight';d.fleeT=10;d.threat=pl;d.strafe=Math.random()<0.5?1:-1}else{d.state='flee';d.fleeT=8;d.threat=pl}crimeSeen(2)}
     else if(d.pk==='cop'){d.state='chase';crime(4);setMinWanted(1);for(let k=0;k<cr;k++){const q=makePed('cop',d.x+rnd(-8,8),d.y+rnd(-8,8),{weapon:'pistol'});q.state='chase'}}
     else if(d.pk==='gang'){d.state='attack';d.hostile=true}
     G.stats.stolen++;sfx('jack',c.x,c.y,1);
@@ -92,6 +79,7 @@ function enterCar(c,silent){
   pl.lastCar=c;pl.vx=pl.vy=0;
   if(!silent)sfx('door',c.x,c.y,1);
   if(!G.radioSet){G.radioSet=true;AU.station=1}
+  if(c.spec.som&&AU.station===0)AU.station=c.spec.som; // paredão: já entra com o som ligado
   if(AU.station>0&&!silent)toast('Rádio: '+STATIONS[AU.station]+'  (botão RÁDIO troca)',2.4);
 }
 function exitCar(silent){
@@ -123,7 +111,7 @@ function updatePlayer(dt){
     }else if(mv.m>0.12){
       const fy=-mv.y,sx=mv.x;
       c.throttle=Math.abs(fy)<0.18?(Math.abs(sx)>0.3?0.35:0):clamp(fy*1.35,-1,1);
-      c.steer=clamp(sx*1.35,-1,1);
+      c.steer=clamp(sx*1.55,-1,1);
     }else{c.throttle=0;c.steer=0}
     c.hb=IN.alt;
     if(IN.fire)driveBy();
@@ -134,9 +122,11 @@ function updatePlayer(dt){
     const fwd=-mv.y,side=mv.x;
     const wx=cy*fwd-sy*side,wy=sy*fwd+cy*side;
     pl.vx=wx*sp;pl.vy=wy*sp;
-    if(mv.m>0.1&&pl.aimT<=0)pl.a=Math.atan2(wy,wx);
+    if(mv.m>0.1&&pl.aimT<=0&&!pl.atk)pl.a=Math.atan2(wy,wx);
+    else if(!pl.atk&&pl.foe&&pl.weapon==='fists'&&dist(pl.x,pl.y,pl.foe.x,pl.foe.y)<45)pl.a+=angDiff(Math.atan2(pl.foe.y-pl.y,pl.foe.x-pl.x),pl.a)*Math.min(1,dt*8); // em guarda, encara o adversário
     if(mv.m>0.3&&CAM.lookT<=0&&fwd>0.2)CAM.yaw+=angDiff(pl.a,CAM.yaw)*dt*1.1*mv.m;
     pl.run=mv.m>0.7||IN.alt;
-    if(IN.fire)playerFire();
+    if(IN.fire&&pl.weapon==='fists'&&pl.fireCd>0&&pl.fireCd<0.25)pl.punchQ=true; // toque adiantado entra na sequência
+    if(IN.fire||pl.punchQ&&pl.weapon==='fists'&&pl.fireCd<=0){if(pl.fireCd<=0)pl.punchQ=false;playerFire()}
   }
 }

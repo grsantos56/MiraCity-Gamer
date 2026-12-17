@@ -45,14 +45,28 @@
     <div id="pExtra"></div>
   </div></div>
   <div id="ending" class="modal"><div class="panel"><h2>FIM</h2><p>O Doutor caiu, a verdade foi ao ar e a oficina continua aberta. Obrigado por jogar! Mirador segue viva: bicos com 100 níveis, territórios, pequis dourados e as fitas do Seu Raimundo esperam por você.</p><div id="endStats"></div><button class="mb main" id="endClose">Continuar explorando</button></div></div>
-  <div id="mapView" class="modal"><div class="wrap"><canvas id="mapCanvas"></canvas><div class="row"><span>Toque no mapa para marcar um destino no GPS</span><button class="tb" id="mapClose">Fechar</button></div></div></div>
+  <div id="mapView" class="modal"><div class="wrap">
+    <div class="mapBar">
+      <div id="mapInfo">Arraste para mover · toque para marcar destino</div>
+      <div class="mapTools">
+        <button class="tb" id="mapZoomOut" aria-label="Afastar">−</button>
+        <button class="tb" id="mapZoomIn" aria-label="Aproximar">+</button>
+        <button class="tb" id="mapMe">Eu</button>
+        <button class="tb" id="mapFit">Cidade</button>
+        <button class="tb" id="mapClear">Limpar</button>
+        <button class="tb" id="mapClose">Fechar</button>
+      </div>
+    </div>
+    <div class="mapStage"><canvas id="mapCanvas"></canvas></div>
+    <div class="mapHint">Arraste para mover · pinça ou +/− para zoom · toque para marcar rota · WASD/setas pan</div>
+  </div></div>
   <div id="title"><canvas id="titleArt"></canvas><div class="box">
     <h1>MIRA<br>DOR</h1>
     <div class="sub">MUNDO ABERTO 3D · MARANHÃO · 5 ATOS · 81 MISSÕES · 8 BICOS</div>
     <button class="mb main" id="tContinue">Continuar</button>
     <button class="mb main" id="tNew">Novo jogo</button>
     <div class="small">Esquerda: andar · direita: girar a câmera · no PC: WASD, mouse, Espaço, E, Shift, Q, M</div>
-    <div class="small" style="opacity:.7">Ruas: © colaboradores do OpenStreetMap · Prédios: Google Open Buildings (CC BY 4.0) via Overture Maps · Relevo: Tilezen/Mapzen (SRTM) · Animações: Mixamo (Adobe) · Modelos 3D: Meshy (CC BY 4.0)</div>
+    <div class="small" style="opacity:.7">Ruas: © colaboradores do OpenStreetMap · Prédios: Google Open Buildings (CC BY 4.0) via Overture Maps · Relevo: Tilezen/Mapzen (SRTM) · Animações: Mixamo (Adobe) e Universal Animation Library (Quaternius, CC0) · Modelos 3D: Meshy (CC BY 4.0)</div>
   </div></div>
 </div>
 <script type="module" src="/src/main.js"></script>

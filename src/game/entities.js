@@ -14,7 +14,7 @@ function makePed(kind,x,y,o={}){
     skin:o.skin||pick(SKINS),hair:o.hair||pick(HAIRS),cap:o.cap||(kind==='cop'?'#14284f':kind==='gang'&&Math.random()<0.5?'#b71c1c':null),
     weapon:o.weapon||null,cool:rnd(0.3,1.2),state:o.state||'wander',dir:rndi(0,3),turnT:rnd(2,7),fleeT:0,threat:null,
     alive:true,dead:0,car:null,walk:0,moving:false,hostile:!!o.hostile,mission:o.mission||null,name:o.name||null,id:++uid,
-    arrest:0,seeT:0,sees:false,laneOff:rnd(-9,9),walkSpd:rnd(15,22),punchT:0,invuln:!!o.invuln,boss:!!o.boss,myCar:null,
+    arrest:0,seeT:0,sees:false,laneOff:rnd(-9,9),walkSpd:rnd(15,22),invuln:!!o.invuln,boss:!!o.boss,myCar:null,
     home:o.home||null,alertR:o.alertR||360,accuracy:o.accuracy||1};
   G.peds.push(p);return p;
 }

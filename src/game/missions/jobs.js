@@ -49,7 +49,7 @@ const CAREERS={
     gen(r,n){const f=focusEnt();const a=rndSpot(f.x,f.y,800,2600);const nm=pick(['Peixe','Cabeludo','Galego','Neném','Doidão','Pato','Cachorrão','Mão de Onça','Pirulito','Sombra']);
       return{title:'Contrato: '+nm,reward:pay(350,r),stages:[stGo(a,{text:'Vá até o esconderijo do <b>'+nm+'</b>',r:60}),stBoss({at:a,name:nm,fac:pick(['carcara','milicia','tubarao']),guards:2+Math.min(6,Math.floor(r/15)),hp:180+r*5,armor:Math.min(100,r),weapon:pick(r>=25?['smg','shotgun','rifle']:['pistol','smg','shotgun'])})]}}},
   export:{name:'Exportação',letter:'X',color:'#9ccc65',at:'zeca',veh:null,min:4,unlock:()=>G.done.z5,
-    gen(r,n){const f=focusEnt();const a=rndSpot(f.x,f.y,800,2600);const t=pick(['hilux','sw4','unoz','compacto','picape','moto','uno','esportivo','van']);
+    gen(r,n){const f=focusEnt();const a=rndSpot(f.x,f.y,800,2600);const t=pick(['hilux','sw4','gol','pop','unoz','compacto','picape','moto','uno','esportivo','van']);
       return{title:'Pedido de exportação '+(n+1),reward:pay(300,r),stages:stSteal({at:a,type:t,name:(CARS[t].name||t)+' encomendado',color:pick(CAR_COLORS),guards:Math.min(6,Math.floor(r/12)),fac:pick(['carcara','milicia']),to:'zeca',minHp:0.5})}}},
   guerra:{name:'Território',letter:'G',color:'#ba68c8',at:'iracema',veh:null,min:4,unlock:()=>G.done.a3_01,
     gen(r,n){const f=focusEnt();const Z=turfTarget(f.x,f.y);const z=ZONES[Z.i];
