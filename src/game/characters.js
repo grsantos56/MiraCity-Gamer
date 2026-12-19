@@ -131,7 +131,7 @@ function getRig(key){
   g.setIndex(new THREE.BufferAttribute(new Uint16Array(_b64(m.idx).buffer),1));
   g.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,D.height*0.5,0),D.height*0.9);
   R.geo=g;
-  const tex=new THREE.TextureLoader().load(D.tex);tex.flipY=false;tex.encoding=THREE.sRGBEncoding;tex.anisotropy=2;
+  const tex=new THREE.TextureLoader().load(D.tex);tex.flipY=false;tex.encoding=THREE.sRGBEncoding;tex.anisotropy=4;
   R.mat=new THREE.MeshStandardMaterial({map:tex,skinning:true,roughness:0.8,metalness:0});
   addFingers(R,D,g);rigSetup(R,D,D.hs);
   R.scale=(RIG_H[key]||18)/D.height;R.spdK=()=>D.k*R.scale;
