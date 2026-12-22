@@ -706,7 +706,7 @@ func _sync_night_lights() -> void:
 		for i in range(3):
 			var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
 			if j < 0: p.visible = false; continue
-			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.55 + 0.4 * n) * 8.0
+			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.35 + 0.25 * n) * 5.0
 			p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
 	# Farol dianteiro do protagonista posicionado À FRENTE do para-choque (não dentro do carro)
 	var c: Variant = GState.G["player"]["car"]
@@ -1332,11 +1332,6 @@ func _sync_overlays() -> void:
 	var l_q: Array = []
 	var n: float = GState.night_k()
 	if n > 0.02:
-		var wc := Color(0.48 * n, 0.4 * n, 0.22 * n, 1.0)
-		for l in lamps:
-			if l_q.size() >= 500: break
-			if absf(l["x"] - fx) > 850.0 or absf(l["y"] - fz) > 850.0: continue
-			l_q.append([l["x"], l["y"], 108.0, 0.0, 0.0, 108.0, wc, false])
 		var beam := Color(0.52 * n, 0.46 * n, 0.3 * n, 1.0)
 		var wash := Color(0.22 * n, 0.2 * n, 0.14 * n, 1.0)
 		var s_on: bool = (int(G["clock"] * 6.0) % 2) == 0

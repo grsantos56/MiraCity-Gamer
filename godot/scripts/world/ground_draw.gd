@@ -57,6 +57,7 @@ func setup() -> void:
 	add_child(_chunk_vp)
 
 	_chunk_canvas = _ChunkCanvas.new()
+	_chunk_canvas.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	_chunk_canvas.pat_tex = _pat_tex
 	_chunk_vp.add_child(_chunk_canvas)
 
@@ -214,29 +215,39 @@ class _ChunkCanvas extends Node2D:
 				match t:
 					GMath.TP:
 						if tex_g != null:
-							draw_rect(Rect2(x, y, T, T), Color("#4f9a35" if h < 0.5 else "#5aa040", 0.4))
+							draw_rect(Rect2(x, y, T, T), Color("#468f2f" if h < 0.5 else "#529938", 0.42))
 						else:
-							draw_rect(Rect2(x, y, T, T), Color("#5f9a40" if h < 0.5 else "#64a045"))
-						if h < 0.06:
-							draw_rect(Rect2(x + h * 200.0, y + 8.0, 3.0, 3.0), Color("#fff4a3"))
+							draw_rect(Rect2(x, y, T, T), Color("#56963a" if h < 0.5 else "#5e9e40"))
 					GMath.TPL:
 						if tex_t != null:
 							_draw_tiled_rect(Rect2(x, y, T, T), tex_t, 90.0)
 						else:
 							draw_rect(Rect2(x, y, T, T), Color("#9b6f47" if h < 0.5 else "#8f6540"))
+					GMath.TS:
+						if tex_t != null:
+							_draw_tiled_rect(Rect2(x, y, T, T), tex_t, 90.0)
+						else:
+							draw_rect(Rect2(x, y, T, T), Color("#966a42"))
 					GMath.TB:
-						draw_rect(Rect2(x, y, T, T), Color("#4a4444"))
+						draw_rect(Rect2(x, y, T, T), Color("#5a4a3a"))
 					GMath.TW:
 						draw_rect(Rect2(x, y, T, T), Color("#2f7fb0"))
 					GMath.TF:
 						if tex_g != null:
-							draw_rect(Rect2(x, y, T, T), Color("#3f5b22", 0.45))
+							draw_rect(Rect2(x, y, T, T), Color("#3b571f", 0.48))
 						else:
-							draw_rect(Rect2(x, y, T, T), Color("#4f6b2c"))
+							draw_rect(Rect2(x, y, T, T), Color("#486428"))
 					_:
-						if tex_g == null:
+						var gn: float = GMath.ground_noise(float(tx), float(ty))
+						if gn < 0.34:
+							# Manchas naturais de barro/terra batida no chão fora das ruas
+							if tex_t != null:
+								_draw_tiled_rect(Rect2(x, y, T, T), tex_t, 90.0)
+							else:
+								draw_rect(Rect2(x, y, T, T), Color("#9a6d43"))
+						elif tex_g == null:
 							var n: float = GMath.hash2(tx >> 2, ty >> 2)
-							var col: Color = Color("#a98a52") if n < 0.18 else (Color("#8a9a4b") if n < 0.55 else (Color("#93a052") if n < 0.8 else Color("#7f9346")))
+							var col: Color = Color("#9c7046") if n < 0.22 else (Color("#788c3e") if n < 0.6 else Color("#6a7f36"))
 							draw_rect(Rect2(x, y, T, T), col)
 
 		if L == null:
