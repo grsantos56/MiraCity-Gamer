@@ -1,0 +1,1236 @@
+class_name MiradorRenderer3D
+extends Node3D
+## Motor 3D completo em Godot 4: câmera em 3ª pessoa, chunks de terreno/prédios,
+## água animada, pontes, igreja/placas, semáforos, luzes noturnas, árvores MultiMesh,
+## grama, marcadores, decalques/luzes no chão, tiros, partículas e pós-processamento.
+
+var Q: Dictionary = {"shadows": true, "post": true}
+var CAM: Dictionary = {"yaw": PI * 0.5, "pitch": 0.26, "lookT": 0.0, "px": 0.0, "py": 40.0, "pz": 0.0, "fx": 0.0, "fz": 0.0, "dist": 60.0, "zoom": 1.0, "fov": 54.0, "ready": false, "init": false}
+
+const CHUNK_R: int = 2
+const SUN_HALF: float = 470.0
+const SUN_AHEAD: float = 200.0
+
+var camera: Camera3D = null
+var sun: DirectionalLight3D = null
+var world_env: WorldEnvironment = null
+var env: Environment = null
+var vignette_rect: ColorRect = null
+var vignette_mat: ShaderMaterial = null
+
+var bld_mat: ShaderMaterial = null
+var roof_mat: StandardMaterial3D = null
+var flat_mat: StandardMaterial3D = null
+var wire_mat: StandardMaterial3D = null
+var ocean_mesh: MeshInstance3D = null
+var ocean_mat: StandardMaterial3D = null
+var water_mesh: MeshInstance3D = null
+var water_mat: ShaderMaterial = null
+var rad_tex: ImageTexture = null
+var atlas_tex: ImageTexture = null
+var gdet_tex: ImageTexture = null
+
+var chunk_idx: Dictionary = {}
+var g_chunks: Dictionary = {}
+var ec_x: int = -99
+var ec_y: int = -99
+var ec_done: bool = false
+
+var lamps: Array = []
+var lamp_pl: Array = []
+var hl_spot: SpotLight3D = null
+var lamp_glow_mm: MultiMeshInstance3D = null
+
+var tl_mats: Dictionary = {}
+var trees_3d_on: bool = false
+var tr3_list: Array = []
+var tr3_xforms: Array = []
+var tr3_near: MultiMeshInstance3D = null
+var tr3_far: MultiMeshInstance3D = null
+var tr3_t: float = 9.0
+var tr3_fx: float = 1e9
+var tr3_fz: float = 1e9
+
+var markers: Array = []
+var ov_mesh_inst: MeshInstance3D = null
+var light_mesh_inst: MeshInstance3D = null
+var bullet_inst: MeshInstance3D = null
+var bullet_imm: ImmediateMesh = null
+var pts_add: MultiMeshInstance3D = null
+var pts_norm: MultiMeshInstance3D = null
+
+var mesh_owners: Array = []
+var frame_id: int = 0
+var env_t: float = 0.0
+var _heli_node: Variant = null
+
+func init_3d(vignette_layer: CanvasLayer) -> void:
+	if OS.has_feature("mobile"):
+		Q["post"] = false
+	GState.mesh_builder.init_shared_mats()
+	rad_tex = GState.mesh_builder.make_rad_tex()
+	atlas_tex = GState.mesh_builder.make_atlas_tex()
+	gdet_tex = GData.get_tex("gramaHD", true)
+
+	# Câmera
+	camera = Camera3D.new()
+	camera.fov = 54.0; camera.near = 2.0; camera.far = 3000.0
+	add_child(camera)
+	camera.current = true
+
+	# Ambiente + Pós-processamento (ACES Filmic, Glow/Bloom, Fog, Saturação/Contraste)
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#cfe6f3")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#e8f4ff")
+	env.ambient_light_energy = 0.5
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color("#cfe6f3")
+	env.fog_depth_begin = 700.0
+	env.fog_depth_end = 1750.0
+	env.fog_density = 1.0
+	env.glow_enabled = Q["post"]
+	env.glow_intensity = 0.48
+	env.glow_bloom = 0.12
+	env.glow_hdr_threshold = 0.78
+	env.adjustment_enabled = Q["post"]
+	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.06
+	world_env = WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
+
+	# Vignette overlay
+	vignette_mat = ShaderMaterial.new()
+	vignette_mat.shader = load("res://shaders/vignette.gdshader")
+	vignette_rect = ColorRect.new()
+	vignette_rect.material = vignette_mat
+	vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette_rect.visible = Q["post"]
+	vignette_layer.add_child(vignette_rect)
+
+	# Sol direcional
+	sun = DirectionalLight3D.new()
+	sun.light_color = Color("#fff0d0")
+	sun.light_energy = 1.0
+	sun.shadow_enabled = Q["shadows"]
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 750.0
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.2
+	add_child(sun)
+
+	# Materiais de prédios
+	var wtex: Dictionary = GState.mesh_builder.make_win_textures()
+	bld_mat = ShaderMaterial.new()
+	bld_mat.shader = load("res://shaders/building.gdshader")
+	bld_mat.set_shader_parameter("albedo_tex", wtex["win"])
+	bld_mat.set_shader_parameter("emissive_tex", wtex["lit"])
+	bld_mat.set_shader_parameter("emissive_strength", 0.0)
+
+	roof_mat = StandardMaterial3D.new()
+	roof_mat.vertex_color_use_as_albedo = true; roof_mat.vertex_color_is_srgb = false
+	roof_mat.albedo_texture = GData.get_tex("telha", true); roof_mat.roughness = 1.0
+
+	flat_mat = StandardMaterial3D.new()
+	flat_mat.vertex_color_use_as_albedo = true; flat_mat.vertex_color_is_srgb = false
+	flat_mat.albedo_texture = GData.get_tex("laje", true); flat_mat.roughness = 1.0
+
+	wire_mat = StandardMaterial3D.new()
+	wire_mat.albedo_color = Color("#1b1b1b"); wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# Céu
+	GState.sky.build_sky(self)
+
+	# Plano distante (horizonte verde/cerrado)
+	var op := PlaneMesh.new(); op.size = Vector2(90000.0, 90000.0)
+	ocean_mat = StandardMaterial3D.new(); ocean_mat.albedo_color = Color("#8a9a4b"); ocean_mat.roughness = 1.0
+	ocean_mesh = MeshInstance3D.new(); ocean_mesh.mesh = op; ocean_mesh.material_override = ocean_mat
+	ocean_mesh.position = Vector3(GState.world.WW * 0.5, -30.0, GState.world.WH * 0.5)
+	ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ocean_mesh)
+
+	_prep_chunk_index()
+	_init_trees_3d()
+	GState.grass.init_grass(self)
+	lamps.clear()
+	_build_water()
+	_build_bridge_meshes()
+	_build_props()
+	for o in GState.world.decor:
+		if o["type"] == "lamp":
+			lamps.append({"x": o["x"], "y": o["y"]})
+	_build_lights_3d()
+	_build_signs()
+	_init_night_lights()
+	_init_overlays()
+	_init_bullets_and_particles()
+	_init_markers()
+	CAM["ready"] = true
+
+func _prep_chunk_index() -> void:
+	chunk_idx.clear()
+	var CHP: float = GMath.CHP
+	var add_i: Callable = func(key: int, kind: String, o) -> void:
+		var L: Variant = chunk_idx.get(key, null)
+		if L == null:
+			L = {"edges": [], "water": [], "paths": [], "decor": [], "bld": [], "bridges": []}
+			chunk_idx[key] = L
+		L[kind].append(o)
+	var span: Callable = func(pts: Array, m: float, kind: String, o) -> void:
+		var x0: float = INF; var y0: float = INF; var x1: float = -INF; var y1: float = -INF
+		for p in pts:
+			if p[0] < x0: x0 = p[0]
+			if p[1] < y0: y0 = p[1]
+			if p[0] > x1: x1 = p[0]
+			if p[1] > y1: y1 = p[1]
+		for cx in range(int(floor((x0 - m) / CHP)), int(floor((x1 + m) / CHP)) + 1):
+			for cy in range(int(floor((y0 - m) / CHP)), int(floor((y1 + m) / CHP)) + 1):
+				add_i.call(cx * 1000 + cy, kind, o)
+	var wrld: Variant = GState.world
+	for e in wrld.RG["edges"]: span.call(e["pts"], e["hw"] + 60.0, "edges", e)
+	for w in GData.OSMD["water"]:
+		var P: Array = []; var k: int = 0
+		while k < w["pts"].size():
+			P.append([float(w["pts"][k]), float(w["pts"][k + 1])]); k += 2
+		w["P"] = P; span.call(P, 110.0, "water", w)
+	for p in GData.OSMD["paths"]:
+		var P: Array = []
+		for q in p["pts"]: P.append([float(q[0]), float(q[1])])
+		p["P"] = P; span.call(P, 30.0, "paths", p)
+	for B in wrld.BRIDGES:
+		var P: Array = []; var H: Array = []; var Gn: Array = []
+		for p in B["pts"]:
+			P.append([p[0], p[1]]); H.append(p[2]); Gn.append(wrld.ground_h(p[0], p[1]))
+		span.call(P, B["w"] * 0.5 + 48.0, "bridges", {"P": P, "w": B["w"], "H": H, "G": Gn})
+	for o in wrld.decor:
+		add_i.call(int(floor(o["x"] / CHP)) * 1000 + int(floor(o["y"] / CHP)), "decor", o)
+	for b in wrld.buildings:
+		add_i.call(int(floor(b["cx"] / CHP)) * 1000 + int(floor(b["cy"] / CHP)), "bld", b)
+
+# ---------- terreno e chunks ----------
+func _terrain_mesh(cx: int, cy: int) -> ArrayMesh:
+	var wrld: Variant = GState.world
+	var CHP: float = GMath.CHP
+	var N: int = int(CHP / MiradorWorld.HGS)
+	var P := PackedVector3Array(); var U := PackedVector2Array(); var I := PackedInt32Array()
+	var ox: float = float(cx) * CHP; var oz: float = float(cy) * CHP
+	var step: float = CHP / float(N)
+	P.resize((N + 1) * (N + 1)); U.resize((N + 1) * (N + 1))
+	for j in range(N + 1):
+		for i in range(N + 1):
+			var lx: float = float(i) * step; var lz: float = float(j) * step
+			var idx: int = j * (N + 1) + i
+			P[idx] = Vector3(lx - CHP * 0.5, wrld.ground_h(ox + lx, oz + lz), lz - CHP * 0.5)
+			U[idx] = Vector2(float(i) / float(N), float(j) / float(N))
+	for j in range(N):
+		for i in range(N):
+			var a: int = j * (N + 1) + i
+			var b: int = a + 1; var c: int = a + N + 1; var d: int = c + 1
+			I.append(a); I.append(b); I.append(c)
+			I.append(b); I.append(d); I.append(c)
+	var Nor := PackedVector3Array(); Nor.resize(P.size()); Nor.fill(Vector3.UP)
+	for j in range(N + 1):
+		for i in range(N + 1):
+			var l_i: int = maxi(0, i - 1); var r_i: int = mini(N, i + 1)
+			var u_j: int = maxi(0, j - 1); var d_j: int = mini(N, j + 1)
+			var dx: Vector3 = P[j * (N + 1) + r_i] - P[j * (N + 1) + l_i]
+			var dz: Vector3 = P[d_j * (N + 1) + i] - P[u_j * (N + 1) + i]
+			Nor[j * (N + 1) + i] = dz.cross(dx).normalized()
+	var mesh := ArrayMesh.new()
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = P; arrays[Mesh.ARRAY_NORMAL] = Nor
+	arrays[Mesh.ARRAY_TEX_UV] = U; arrays[Mesh.ARRAY_INDEX] = I
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/ground.gdshader")
+	m.set_shader_parameter("albedo_tex", tex)
+	if gdet_tex != null:
+		m.set_shader_parameter("g_det", gdet_tex)
+		m.set_shader_parameter("g_det_on", 1.0)
+	else:
+		m.set_shader_parameter("g_det_on", 0.0)
+	return m
+
+func _build_chunk(cx: int, cy: int) -> void:
+	var CHP: float = GMath.CHP
+	var node := Node3D.new()
+	add_child(node)
+	var qtex: ImageTexture = GState.ground_draw.make_quick_chunk_tex(cx, cy)
+	var gmat: ShaderMaterial = _make_ground_mat(qtex)
+	var gm := MeshInstance3D.new()
+	gm.mesh = _terrain_mesh(cx, cy)
+	gm.material_override = gmat
+	gm.position = Vector3(float(cx) * CHP + CHP * 0.5, 0.0, float(cy) * CHP + CHP * 0.5)
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(gm)
+
+	var L: Variant = chunk_idx.get(cx * 1000 + cy, null)
+	if L != null and (not L["bld"].is_empty() or not L["decor"].is_empty()):
+		var mb: Variant = GState.mesh_builder
+		var g: Dictionary = mb.gb_new()
+		var gr: Dictionary = mb.gb_new()
+		var gf: Dictionary = mb.gb_new()
+		for b in L["bld"]: mb.add_building_3d(g, gr, gf, b)
+		for o in L["decor"]: mb.add_tree_3d(g, o, trees_3d_on)
+		if not g["p"].is_empty():
+			var bm := MeshInstance3D.new(); bm.mesh = mb.gb_geo(g); bm.material_override = bld_mat; bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(bm)
+		if not gr["p"].is_empty():
+			var rm := MeshInstance3D.new(); rm.mesh = mb.gb_geo(gr); rm.material_override = roof_mat; rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(rm)
+		if not gf["p"].is_empty():
+			var fm := MeshInstance3D.new(); fm.mesh = mb.gb_geo(gf); fm.material_override = flat_mat; fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(fm)
+		# fios de postes
+		var W := PackedVector3Array()
+		var wrld: Variant = GState.world
+		for o in L["decor"]:
+			if o["type"] != "lamp" or o.get("next", null) == null: continue
+			var a: Dictionary = o; var b: Dictionary = o["next"]
+			var ha: float = wrld.ground_h(a["x"], a["y"]) + 44.0
+			var hb: float = wrld.ground_h(b["x"], b["y"]) + 44.0
+			var px: float = a["x"]; var py: float = a["y"]; var ph: float = ha
+			for k in range(1, 7):
+				var t: float = float(k) / 6.0
+				var x: float = lerpf(a["x"], b["x"], t); var y: float = lerpf(a["y"], b["y"], t)
+				var h: float = lerpf(ha, hb, t) - sin(t * PI) * 7.0
+				W.append(Vector3(px, ph, py)); W.append(Vector3(x, h, y))
+				px = x; py = y; ph = h
+		if not W.is_empty():
+			var wm := ArrayMesh.new()
+			var arr: Array = []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = W
+			wm.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+			var wmi := MeshInstance3D.new(); wmi.mesh = wm; wmi.material_override = wire_mat; wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; node.add_child(wmi)
+
+	g_chunks[cx * 1000 + cy] = {"node": node, "gmat": gmat, "cx": cx, "cy": cy, "lod": 0}
+
+func ensure_chunks(force: bool) -> void:
+	var CHP: float = GMath.CHP
+	var cx: int = int(floor(CAM["fx"] / CHP))
+	var cy: int = int(floor(CAM["fz"] / CHP))
+	if not force and ec_done and ec_x == cx and ec_y == cy: return
+	ec_x = cx; ec_y = cy; ec_done = true
+	var nx: int = int(ceil(GState.world.WW / CHP)) - 1
+	var ny: int = int(ceil(GState.world.WH / CHP)) - 1
+	var want: Array = []
+	for dy in range(-CHUNK_R, CHUNK_R + 1):
+		for dx in range(-CHUNK_R, CHUNK_R + 1):
+			var x: int = cx + dx; var y: int = cy + dy
+			if x < 0 or y < 0 or x > nx or y > ny: continue
+			want.append([absi(dx) + absi(dy), x, y])
+	want.sort_custom(func(a, b): return a[0] < b[0])
+	var built: int = 0
+	for item in want:
+		var x: int = item[1]; var y: int = item[2]
+		var k: int = x * 1000 + y
+		if g_chunks.has(k): continue
+		if built >= (99 if force else 1):
+			ec_done = false; break
+		_build_chunk(x, y); built += 1
+	for k in g_chunks.keys().duplicate():
+		var ch: Dictionary = g_chunks[k]
+		if absi(ch["cx"] - cx) > CHUNK_R + 1 or absi(ch["cy"] - cy) > CHUNK_R + 1:
+			ch["node"].queue_free()
+			g_chunks.erase(k)
+
+func ground_pump() -> void:
+	var gd: Variant = GState.ground_draw
+	var done: Variant = gd.poll_chunk_bake()
+	if done != null:
+		var ch: Variant = g_chunks.get(done["k"], null)
+		if ch != null and ch["lod"] < done["lod"]:
+			ch["gmat"].set_shader_parameter("albedo_tex", done["tex"])
+			ch["lod"] = done["lod"]
+	if gd.is_chunk_busy(): return
+	var CHP: float = GMath.CHP
+	var px: float = CAM["fx"] / CHP - 0.5 + cos(CAM["yaw"]) * 0.6
+	var py: float = CAM["fz"] / CHP - 0.5 + sin(CAM["yaw"]) * 0.6
+	var hi_res: float = GMath.CRES if OS.has_feature("mobile") else 1.25
+	var best: Variant = null; var bs: float = 1e9; var bl: int = 0
+	for k in g_chunks.keys():
+		var ch: Dictionary = g_chunks[k]
+		if ch["lod"] >= 2: continue
+		var d: float = maxf(absf(float(ch["cx"]) - px), absf(float(ch["cy"]) - py))
+		var lod: int = 0; var sc: float = 0.0
+		if ch["lod"] == 0: lod = 1; sc = d
+		elif hi_res > GMath.CRES and d < 1.25: lod = 2; sc = d + 1.5
+		else: continue
+		if sc < bs: bs = sc; best = ch; bl = lod
+	if best != null:
+		var key: int = best["cx"] * 1000 + best["cy"]
+		gd.start_chunk_bake(key, best["cx"], best["cy"], bl, hi_res if bl == 2 else GMath.CRES, chunk_idx.get(key, null))
+
+# ---------- água, pontes, props e placas ----------
+func _build_water() -> void:
+	var P := PackedVector3Array(); var N := PackedVector3Array(); var I := PackedInt32Array()
+	var base: int = 0
+	for r in GState.world.RIVERS:
+		var rpts: Array = r["pts"]; var hw: float = r["hw"] + 18.0
+		for i in range(rpts.size()):
+			var a: Variant = rpts[maxi(0, i - 1)]; var b: Variant = rpts[mini(rpts.size() - 1, i + 1)]
+			var dx: float = b[0] - a[0]; var dy: float = b[1] - a[1]
+			var l: float = sqrt(dx * dx + dy * dy)
+			if l == 0.0: l = 1.0
+			dx /= l; dy /= l
+			var y: float = rpts[i][2] - r["lvl"]
+			P.append(Vector3(rpts[i][0] - dy * hw, y, rpts[i][1] + dx * hw))
+			P.append(Vector3(rpts[i][0] + dy * hw, y, rpts[i][1] - dx * hw))
+			N.append(Vector3.UP); N.append(Vector3.UP)
+			if i > 0:
+				var k: int = (i - 1) * 2 + base
+				I.append(k); I.append(k + 1); I.append(k + 2)
+				I.append(k + 1); I.append(k + 3); I.append(k + 2)
+		base = P.size()
+	if P.is_empty(): return
+	var mesh := ArrayMesh.new(); var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_NORMAL] = N; arr[Mesh.ARRAY_INDEX] = I
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	water_mat = ShaderMaterial.new()
+	water_mat.shader = load("res://shaders/water.gdshader")
+	water_mesh = MeshInstance3D.new(); water_mesh.mesh = mesh; water_mesh.material_override = water_mat
+	water_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water_mesh.extra_cull_margin = 16384.0
+	add_child(water_mesh)
+
+func _build_bridge_meshes() -> void:
+	var mb: Variant = GState.mesh_builder; var wrld: Variant = GState.world
+	var gc: Dictionary = mb.gb_new(); var ga: Dictionary = mb.gb_new()
+	var gs: Dictionary = mb.gb_new(); var gm: Dictionary = mb.gb_new()
+	var W: Color = mb.c3("#ffffff"); var C2: Color = mb.c3("#d9d6d0"); var C3: Color = mb.c3("#b9b5ae")
+	var MET: Color = mb.c3("#7f878f"); var POST: Color = mb.c3("#e4e0d8"); var LMP: Color = mb.c3("#3a3f46"); var GLOW: Color = mb.c3("#fff2c0")
+	var DECK: float = 14.0; var SW: float = 16.0; var CURB: float = 3.2; var PAR: float = 9.0
+
+	var obox: Callable = func(g: Dictionary, a: Array, b: Array, o0: float, o1: float, h0: float, h1: float, col: Color) -> void:
+		var dx: float = b[0] - a[0]; var dy: float = b[1] - a[1]
+		var l: float = sqrt(dx * dx + dy * dy); if l == 0.0: l = 1.0
+		var nx: float = -dy / l; var ny: float = dx / l
+		var Pv: Callable = func(p: Array, o: float, h: float) -> Vector3: return Vector3(p[0] + nx * o, p[2] + h, p[1] + ny * o)
+		var L: float = l / 40.0; var Hh: float = (h1 - h0) / 40.0; var Wd: float = absf(o1 - o0) / 40.0
+		var m := Vector3((a[0] + b[0]) * 0.5 + nx * (o0 + o1) * 0.5, (a[2] + b[2]) * 0.5 + (h0 + h1) * 0.5, (a[1] + b[1]) * 0.5 + ny * (o0 + o1) * 0.5)
+		mb.gb_out(g, [Pv.call(a, o0, h1), Pv.call(a, o1, h1), Pv.call(b, o1, h1), Pv.call(b, o0, h1)], col, [0.0, 0.0, Wd, 0.0, Wd, L, 0.0, L], m)
+		mb.gb_out(g, [Pv.call(a, o0, h0), Pv.call(b, o0, h0), Pv.call(b, o0, h1), Pv.call(a, o0, h1)], col, [0.0, 0.0, L, 0.0, L, Hh, 0.0, Hh], m)
+		mb.gb_out(g, [Pv.call(a, o1, h0), Pv.call(b, o1, h0), Pv.call(b, o1, h1), Pv.call(a, o1, h1)], col, [0.0, 0.0, L, 0.0, L, Hh, 0.0, Hh], m)
+		mb.gb_out(g, [Pv.call(a, o0, h0), Pv.call(a, o1, h0), Pv.call(b, o1, h0), Pv.call(b, o0, h0)], col, null, m)
+
+	var pillar: Callable = func(g: Dictionary, x: float, z: float, y0: float, y1: float, rx: float, rz: float, ang: float, col: Color) -> void:
+		var ca: float = cos(ang); var sa: float = sin(ang)
+		var ks: Array = []
+		for ij in [[1.0, 1.0], [1.0, -1.0], [-1.0, -1.0], [-1.0, 1.0]]:
+			ks.append([x + ca * rx * ij[0] - sa * rz * ij[1], z + sa * rx * ij[0] + ca * rz * ij[1]])
+		for s in range(4):
+			var p: Variant = ks[s]; var q: Variant = ks[(s + 1) % 4]
+			var L: float = GMath.dist(p[0], p[1], q[0], q[1]) / 40.0; var Hh: float = (y1 - y0) / 40.0
+			mb.gb_out(g, [Vector3(p[0], y0, p[1]), Vector3(q[0], y0, q[1]), Vector3(q[0], y1, q[1]), Vector3(p[0], y1, p[1])], col, [0.0, 0.0, L, 0.0, L, Hh, 0.0, Hh], Vector3(x, (y0 + y1) * 0.5, z))
+		mb.gb_out(g, [Vector3(ks[0][0], y1, ks[0][1]), Vector3(ks[1][0], y1, ks[1][1]), Vector3(ks[2][0], y1, ks[2][1]), Vector3(ks[3][0], y1, ks[3][1])], col, null, Vector3(x, y1 - 50.0, z))
+
+	for B in wrld.BRIDGES:
+		var P: Array = B["pts"]; var hw: float = B["w"] * 0.5; var ho: float = hw + SW
+		var acc: float = 0.0; var next_pier: float = 60.0; var next_lamp: float = 40.0; var lamp_side: float = 1.0
+		var total: float = 0.0
+		for i in range(1, P.size()): total += GMath.dist(P[i][0], P[i][1], P[i - 1][0], P[i - 1][1])
+		for i in range(1, P.size()):
+			var a: Array = P[i - 1]; var b: Array = P[i]
+			var dx: float = b[0] - a[0]; var dy: float = b[1] - a[1]
+			var l: float = sqrt(dx * dx + dy * dy); if l == 0.0: l = 1.0
+			dx /= l; dy /= l; var nx: float = -dy; var ny: float = dx
+			var Qp: Callable = func(p: Array, o: float, h: float) -> Vector3: return Vector3(p[0] + nx * o, p[2] + h, p[1] + ny * o)
+			var v0: float = acc / 50.0; var v1: float = (acc + l) / 50.0
+			var mid := Vector3((a[0] + b[0]) * 0.5, (a[2] + b[2]) * 0.5, (a[1] + b[1]) * 0.5)
+			mb.gb_out(ga, [Qp.call(a, hw + 3.0, 1.2), Qp.call(a, -hw - 3.0, 1.2), Qp.call(b, -hw - 3.0, 1.2), Qp.call(b, hw + 3.0, 1.2)], W, [1.0, v0, 0.0, v0, 0.0, v1, 1.0, v1], mid + Vector3(0, -60, 0))
+			for sd in [1.0, -1.0]:
+				var o1: float = sd * hw; var o2: float = sd * ho; var oc: float = sd * (ho + 2.0)
+				mb.gb_out(gs, [Qp.call(a, o1, CURB), Qp.call(a, o2, CURB), Qp.call(b, o2, CURB), Qp.call(b, o1, CURB)], W, [0.0, acc / 30.0, SW / 30.0, acc / 30.0, SW / 30.0, (acc + l) / 30.0, 0.0, (acc + l) / 30.0], mid + Vector3(0, -60, 0))
+				mb.gb_out(gc, [Qp.call(a, o1, 0.6), Qp.call(b, o1, 0.6), Qp.call(b, o1, CURB), Qp.call(a, o1, CURB)], C3, [0.0, 0.0, l / 40.0, 0.0, l / 40.0, 0.08, 0.0, 0.08], mid + Vector3(-nx * sd * 60.0, 0, -ny * sd * 60.0))
+				mb.gb_out(gc, [Qp.call(a, oc, -DECK), Qp.call(b, oc, -DECK), Qp.call(b, oc, CURB + PAR * 0.45), Qp.call(a, oc, CURB + PAR * 0.45)], C2, [0.0, 0.0, l / 40.0, 0.0, l / 40.0, (DECK + CURB + PAR * 0.45) / 40.0, 0.0, (DECK + CURB + PAR * 0.45) / 40.0], mid + Vector3(-nx * sd * 60.0, 0, -ny * sd * 60.0))
+				obox.call(gc, a, b, sd * ho, sd * (ho + 2.0), CURB, CURB + PAR * 0.45, C2)
+				obox.call(gm, a, b, sd * (ho + 0.4), sd * (ho + 1.6), CURB + PAR + 1.6, CURB + PAR + 2.8, MET)
+				obox.call(gm, a, b, sd * (ho + 0.6), sd * (ho + 1.4), CURB + PAR * 0.75, CURB + PAR * 0.75 + 0.9, MET)
+			mb.gb_out(gc, [Qp.call(a, ho + 2.0, -DECK), Qp.call(b, ho + 2.0, -DECK), Qp.call(b, -ho - 2.0, -DECK), Qp.call(a, -ho - 2.0, -DECK)], C3, [0.0, v0, 2.0, v0, 2.0, v1, 0.0, v1], mid + Vector3(0, 60, 0))
+			var s_p: float = ceil(acc / 22.0) * 22.0 - acc
+			while s_p < l:
+				var x: float = a[0] + dx * s_p; var z: float = a[1] + dy * s_p; var y: float = a[2] + (b[2] - a[2]) * s_p / l
+				for sd in [1.0, -1.0]:
+					pillar.call(gc, x + nx * sd * (ho + 1.0), z + ny * sd * (ho + 1.0), y + CURB, y + CURB + PAR + 1.8, 1.3, 1.3, atan2(dy, dx), POST)
+				s_p += 22.0
+			while next_pier < acc + l:
+				var s: float = next_pier - acc
+				var x: float = a[0] + dx * s; var z: float = a[1] + dy * s; var y: float = a[2] + (b[2] - a[2]) * s / l
+				if next_pier > 40.0 and next_pier < total - 40.0:
+					var gy: float = wrld.ground_h(x, z)
+					if y - DECK - gy > 12.0:
+						var ang: float = atan2(dy, dx)
+						pillar.call(gc, x, z, y - DECK - 6.0, y - DECK, 4.5, ho + 1.0, ang, C2)
+						for sd in [1.0, -1.0]:
+							pillar.call(gc, x + nx * sd * hw * 0.55, z + ny * sd * hw * 0.55, gy - 8.0, y - DECK - 6.0, 3.6, 3.6, ang, C3)
+				next_pier += 95.0
+			while next_lamp < acc + l:
+				var s: float = next_lamp - acc
+				var x: float = a[0] + dx * s; var z: float = a[1] + dy * s; var y: float = a[2] + (b[2] - a[2]) * s / l
+				var sd: float = lamp_side
+				var px: float = x + nx * sd * (ho - 3.0); var pz: float = z + ny * sd * (ho - 3.0)
+				pillar.call(gm, px, pz, y + CURB, y + CURB + 44.0, 0.9, 0.9, 0.0, LMP)
+				obox.call(gm, [px, pz, y + CURB + 43.0], [px - nx * sd * 9.0, pz - ny * sd * 9.0, y + CURB + 43.0], -0.5, 0.5, 0.0, 1.2, LMP)
+				pillar.call(gm, px - nx * sd * 9.0, pz - ny * sd * 9.0, y + CURB + 40.5, y + CURB + 43.0, 2.2, 1.4, atan2(dy, dx), GLOW)
+				lamps.append({"x": px - nx * sd * 9.0, "y": pz - ny * sd * 9.0})
+				lamp_side = -lamp_side; next_lamp += 120.0
+			acc += l
+
+	if gc["p"].is_empty(): return
+	var img_a: Image = Image.create_empty(128, 256, false, Image.FORMAT_RGBA8)
+	var asf: Image = GData.tex_images.get("asfalto", null)
+	if asf != null:
+		var a2: Image = asf.duplicate(); a2.convert(Image.FORMAT_RGBA8)
+		var aw: int = a2.get_width(); var ah: int = a2.get_height()
+		var yy: int = 0
+		while yy < 256:
+			var xx: int = 0
+			while xx < 128:
+				img_a.blit_rect(a2, Rect2i(0, 0, mini(aw, 128 - xx), mini(ah, 256 - yy)), Vector2i(xx, yy))
+				xx += aw
+			yy += ah
+	else:
+		img_a.fill(Color("#3e4147"))
+	img_a.fill_rect(Rect2i(60, 0, 4, 110), Color("#f2c94c"))
+	img_a.fill_rect(Rect2i(66, 0, 4, 110), Color("#f2c94c"))
+	img_a.fill_rect(Rect2i(4, 0, 4, 256), Color(1, 1, 1, 0.85))
+	img_a.fill_rect(Rect2i(120, 0, 4, 256), Color(1, 1, 1, 0.85))
+	img_a.generate_mipmaps()
+	var atex: ImageTexture = ImageTexture.create_from_image(img_a)
+
+	var mc := StandardMaterial3D.new(); mc.vertex_color_use_as_albedo = true; mc.vertex_color_is_srgb = false; mc.albedo_texture = GData.get_tex("concreto", true); mc.roughness = 1.0
+	var ma := StandardMaterial3D.new(); ma.vertex_color_use_as_albedo = true; ma.vertex_color_is_srgb = false; ma.albedo_texture = atex; ma.cull_mode = BaseMaterial3D.CULL_DISABLED; ma.roughness = 1.0
+	var ms := StandardMaterial3D.new(); ms.vertex_color_use_as_albedo = true; ms.vertex_color_is_srgb = false; ms.albedo_texture = GData.get_tex("calcada", true); ms.roughness = 1.0
+	for pair in [[gc, mc, true], [ga, ma, false], [gs, ms, true], [gm, mb.vc_mat, true]]:
+		if pair[0]["p"].is_empty(): continue
+		var mi := MeshInstance3D.new(); mi.mesh = mb.gb_geo(pair[0]); mi.material_override = pair[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if pair[2] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+func _build_props() -> void:
+	var wrld: Variant = GState.world; var mb: Variant = GState.mesh_builder
+	for p in wrld.PROPS:
+		if not GData.M3D.has(p["k"]): continue
+		var gy: float = wrld.ground_h(p["x"], p["y"])
+		if p.has("poly"):
+			for c in p["poly"]: gy = minf(gy, wrld.ground_h(c[0], c[1]))
+		var mi := MeshInstance3D.new()
+		mi.mesh = mb.m3d_geo(p["k"])
+		mi.material_override = mb.m3d_mat(p["k"], false)
+		mi.position = Vector3(p["x"], gy - 0.6, p["y"])
+		mi.rotation.y = -p["ang"]
+		mi.scale = Vector3.ONE * float(p["len"])
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(mi)
+
+func _build_signs() -> void:
+	const COLS: Dictionary = {
+		"hosp": ["#ffffff", "#d32f2f"], "pol": ["#1f3a7a", "#ffffff"], "bank": ["#1f6f5c", "#ffe08a"],
+		"arsenal": ["#7a1f1f", "#ffd36b"], "paint": ["#ff4fa3", "#ffffff"], "zeca": ["#556b2f", "#ffffff"],
+		"bene": ["#d35400", "#ffffff"], "iracema": ["#b0462f", "#ffffff"], "vargas": ["#2b1a1a", "#ffd23f"],
+		"safe": ["#3e6db5", "#ffffff"],
+	}
+	var wrld: Variant = GState.world
+	for k in wrld.PLACES.keys():
+		var P: Dictionary = wrld.PLACES[k]
+		if P.get("b", null) == null or str(P.get("label", "")).is_empty(): continue
+		var b: Dictionary = P["b"]
+		var cl: Array = COLS.get(k, ["#333333", "#ffffff"])
+		var fx: float = b["face"][0] if b.has("face") else (P["x"] - b["cx"])
+		var fy: float = b["face"][1] if b.has("face") else (P["y"] - b["cy"])
+		var fl: float = sqrt(fx * fx + fy * fy); if fl == 0.0: fl = 1.0
+		fx /= fl; fy /= fl
+		var best: Variant = null; var poly: Array = b["poly"]; var n: int = poly.size()
+		for i in range(n):
+			var a: Variant = poly[i]; var c: Variant = poly[(i + 1) % n]
+			var ex: float = c[0] - a[0]; var ey: float = c[1] - a[1]
+			var den: float = fx * ey - fy * ex
+			if absf(den) < 1e-6: continue
+			var t: float = ((a[0] - b["cx"]) * ey - (a[1] - b["cy"]) * ex) / den
+			var u: float = ((a[0] - b["cx"]) * fy - (a[1] - b["cy"]) * fx) / den
+			if t > 0.0 and u >= 0.0 and u <= 1.0 and (best == null or t < best["t"]):
+				best = {"t": t, "len": sqrt(ex * ex + ey * ey)}
+		if best == null: continue
+		var w: float = minf(best["len"] - 8.0, maxf(70.0, float(str(P["label"]).length()) * 8.5))
+		if w < 30.0: continue
+		var h: float = w * 72.0 / 512.0
+		var sign_root := Node3D.new()
+		var gx: float = b["cx"] + fx * (best["t"] + 1.2); var gy: float = b["cy"] + fy * (best["t"] + 1.2)
+		sign_root.position = Vector3(gx, wrld.ground_h(gx, gy) + minf(b["h"] - 8.0, 30.0), gy)
+		sign_root.rotation.y = atan2(fx, fy)
+		var qm := QuadMesh.new(); qm.size = Vector2(w, h)
+		var qmat := StandardMaterial3D.new(); qmat.albedo_color = Color(cl[0]); qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var bg := MeshInstance3D.new(); bg.mesh = qm; bg.material_override = qmat; sign_root.add_child(bg)
+		var lbl := Label3D.new(); lbl.text = P["label"]; lbl.modulate = Color(cl[1])
+		lbl.font_size = 48; lbl.pixel_size = h / 64.0; lbl.position = Vector3(0, 0, 0.2); lbl.shaded = false
+		sign_root.add_child(lbl)
+		add_child(sign_root)
+
+# ---------- semáforos e luzes noturnas ----------
+func _build_lights_3d() -> void:
+	var sph := SphereMesh.new(); sph.radius = 4.0; sph.height = 8.0; sph.radial_segments = 12; sph.rings = 8
+	for pair in [["red", "#8c0200"], ["yellow", "#9a5200"], ["green", "#027a1c"], ["off", "#151515"]]:
+		var m := StandardMaterial3D.new(); m.albedo_color = Color(pair[1]); m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tl_mats[pair[0]] = m
+	var wrld: Variant = GState.world
+	for o in wrld.RG["tlights"]:
+		var mi := MeshInstance3D.new(); mi.mesh = sph; mi.material_override = tl_mats["red"]
+		mi.position = Vector3(o["x"], wrld.ground_h(o["x"], o["y"]) + 50.0, o["y"])
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi); o["mesh"] = mi
+
+func _sync_lights() -> void:
+	var fx: float = CAM["fx"]; var fz: float = CAM["fz"]; var wrld: Variant = GState.world
+	for o in wrld.RG["tlights"]:
+		var m: MeshInstance3D = o.get("mesh", null)
+		if m == null: continue
+		var far: bool = absf(o["x"] - fx) > 920.0 or absf(o["y"] - fz) > 920.0
+		m.visible = not far
+		if far: continue
+		var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
+		m.material_override = tl_mats.get(st, tl_mats["red"])
+		m.position.y = wrld.ground_h(o["x"], o["y"]) + (44.0 if st == "green" else (48.0 if st == "yellow" else 52.0))
+
+func _init_night_lights() -> void:
+	for i in range(3):
+		var p := OmniLight3D.new(); p.light_color = Color("#ffd4a0"); p.omni_range = 180.0; p.omni_attenuation = 2.0
+		p.shadow_enabled = false; p.visible = false; add_child(p); lamp_pl.append(p)
+	hl_spot = SpotLight3D.new(); hl_spot.light_color = Color("#fff1c4"); hl_spot.spot_range = 300.0
+	hl_spot.spot_angle = 40.0; hl_spot.spot_attenuation = 2.0; hl_spot.shadow_enabled = false; hl_spot.visible = false
+	add_child(hl_spot)
+	if lamps.is_empty(): return
+	var sph := SphereMesh.new(); sph.radius = 3.2; sph.height = 6.4; sph.radial_segments = 8; sph.rings = 6
+	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(1.0, 0.894, 0.659, 0.92); mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.disable_fog = true
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = sph; mm.instance_count = lamps.size()
+	var wrld: Variant = GState.world
+	for i in range(lamps.size()):
+		var l: Dictionary = lamps[i]
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 47.5, l["y"])))
+	lamp_glow_mm = MultiMeshInstance3D.new(); lamp_glow_mm.multimesh = mm; lamp_glow_mm.material_override = mat
+	lamp_glow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; lamp_glow_mm.visible = false
+	add_child(lamp_glow_mm)
+
+func _sync_night_lights() -> void:
+	var n: float = GState.night_k(); var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
+	if lamp_glow_mm != null: lamp_glow_mm.visible = n > 0.1
+	if n < 0.08:
+		for p in lamp_pl: p.visible = false
+		hl_spot.visible = false; return
+	var best: Array = [-1, -1, -1]; var bd: Array = [1e15, 1e15, 1e15]
+	for i in range(lamps.size()):
+		var l: Dictionary = lamps[i]; var d: float = GMath.dist2(l["x"], l["y"], fx, fz)
+		if d > 560.0 * 560.0: continue
+		if d < bd[2]:
+			var k: int = 2
+			while k > 0 and d < bd[k - 1]:
+				bd[k] = bd[k - 1]; best[k] = best[k - 1]; k -= 1
+			bd[k] = d; best[k] = i
+	var wrld: Variant = GState.world
+	for i in range(3):
+		var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
+		if j < 0: p.visible = false; continue
+		var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.55 + 0.4 * n) * 8.0
+		p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
+	var c: Variant = GState.G["player"]["car"]
+	if c != null and not c["dead"] and n > 0.12:
+		var ca: float = cos(c["a"]); var sa: float = sin(c["a"])
+		var y: float = (float(c["zc"]) if c.get("zc", null) != null else wrld.surf_h(c["x"], c["y"])) + 7.0
+		var ln: float = c["spec"]["len"]
+		hl_spot.visible = true; hl_spot.light_energy = (0.85 + 0.45 * n) * 10.0
+		hl_spot.position = Vector3(c["x"] + ca * ln * 0.38, y, c["y"] + sa * ln * 0.38)
+		hl_spot.look_at(Vector3(c["x"] + ca * 180.0, y - 6.0, c["y"] + sa * 180.0), Vector3.UP)
+	else:
+		hl_spot.visible = false
+
+# ---------- árvores 3D em planos cruzados (MultiMesh) ----------
+func _init_trees_3d() -> void:
+	var tex: ImageTexture = GData.get_tex("bbArvore", true)
+	if tex == null: return
+	var wrld: Variant = GState.world
+	tr3_list.clear(); tr3_xforms.clear()
+	for o in wrld.decor:
+		if o["type"] == "tree": tr3_list.append(o)
+	if tr3_list.is_empty(): return
+	trees_3d_on = true
+	var meta: Dictionary = GData.BB_ARVORE_META
+	for o in tr3_list:
+		var r: float = GMath.hash2(int(round(o["x"])), int(round(o["y"])))
+		var ln: float = o["s"] * 2.6 * (0.85 + r * 0.3)
+		var b := Basis(Vector3.UP, r * TAU).scaled(Vector3.ONE * ln)
+		tr3_xforms.append(Transform3D(b, Vector3(o["x"], wrld.ground_h(o["x"], o["y"]) - 0.6, o["y"])))
+
+	var P := PackedVector3Array(); var U := PackedVector2Array(); var N := PackedVector3Array(); var I := PackedInt32Array()
+	var hf: float = 0.5; var y0: float = meta["y0"]; var y1: float = meta["y1"]
+	for k in range(3):
+		var a: float = float(k) * PI / 3.0
+		var ax: float = cos(a) * hf * meta["w"]; var az: float = sin(a) * hf * meta["w"]
+		var base: int = P.size()
+		P.append(Vector3(-ax, y0, -az)); P.append(Vector3(ax, y0, az)); P.append(Vector3(ax, y1, az)); P.append(Vector3(-ax, y1, -az))
+		var u0: float = 0.0 if k == 0 else 0.5
+		# Godot UV.y = 0 at top of image, 1 at bottom
+		U.append(Vector2(u0, 1.0)); U.append(Vector2(u0 + 0.5, 1.0)); U.append(Vector2(u0 + 0.5, 0.0)); U.append(Vector2(u0, 0.0))
+		var nv := Vector3(-sin(a) * 0.35, 0.94, cos(a) * 0.35).normalized()
+		for _v in range(4): N.append(nv)
+		I.append(base); I.append(base + 2); I.append(base + 1)
+		I.append(base); I.append(base + 3); I.append(base + 2)
+	var mesh := ArrayMesh.new(); var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_TEX_UV] = U; arr[Mesh.ARRAY_NORMAL] = N; arr[Mesh.ARRAY_INDEX] = I
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := ShaderMaterial.new(); mat.shader = load("res://shaders/tree.gdshader"); mat.set_shader_parameter("albedo_tex", tex)
+
+	var mm_n := MultiMesh.new(); mm_n.transform_format = MultiMesh.TRANSFORM_3D; mm_n.mesh = mesh; mm_n.instance_count = 400; mm_n.visible_instance_count = 0
+	tr3_near = MultiMeshInstance3D.new(); tr3_near.multimesh = mm_n; tr3_near.material_override = mat
+	tr3_near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; tr3_near.extra_cull_margin = 16384.0; add_child(tr3_near)
+
+	var mm_f := MultiMesh.new(); mm_f.transform_format = MultiMesh.TRANSFORM_3D; mm_f.mesh = mesh; mm_f.instance_count = 7000; mm_f.visible_instance_count = 0
+	tr3_far = MultiMeshInstance3D.new(); tr3_far.multimesh = mm_f; tr3_far.material_override = mat
+	tr3_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tr3_far.extra_cull_margin = 16384.0; add_child(tr3_far)
+
+func _update_trees_3d(dt: float) -> void:
+	if not trees_3d_on: return
+	tr3_t += dt
+	var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
+	if tr3_t < 0.4 and sqrt((fx - tr3_fx) * (fx - tr3_fx) + (fz - tr3_fz) * (fz - tr3_fz)) < 40.0:
+		return
+	tr3_t = 0.0; tr3_fx = fx; tr3_fz = fz
+	var R0: float = 420.0 * 420.0; var R1: float = 1750.0 * 1750.0
+	var nn: int = 0; var nf: int = 0
+	var mm_n: MultiMesh = tr3_near.multimesh; var mm_f: MultiMesh = tr3_far.multimesh
+	for i in range(tr3_list.size()):
+		var o: Dictionary = tr3_list[i]
+		var dx: float = o["x"] - fx; var dz: float = o["y"] - fz
+		var d: float = dx * dx + dz * dz
+		if d < R0 and nn < 400:
+			mm_n.set_instance_transform(nn, tr3_xforms[i]); nn += 1
+		elif d < R1 and nf < 7000:
+			mm_f.set_instance_transform(nf, tr3_xforms[i]); nf += 1
+	mm_n.visible_instance_count = nn; mm_f.visible_instance_count = nf
+
+# ---------- marcadores, overlays, tiros e partículas ----------
+func _init_markers() -> void:
+	var cyl_m := CylinderMesh.new(); cyl_m.top_radius = 1.0; cyl_m.bottom_radius = 1.0; cyl_m.height = 1.0; cyl_m.radial_segments = 28; cyl_m.cap_top = false; cyl_m.cap_bottom = false
+	var ring_m := TorusMesh.new(); ring_m.inner_radius = 0.82; ring_m.outer_radius = 1.0; ring_m.rings = 32; ring_m.ring_segments = 6
+	for _k in range(16):
+		var cmat := StandardMaterial3D.new(); cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; cmat.cull_mode = BaseMaterial3D.CULL_DISABLED; cmat.no_depth_test = false; cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; cmat.disable_fog = true
+		var cyl := MeshInstance3D.new(); cyl.mesh = cyl_m; cyl.material_override = cmat; cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; cyl.visible = false; add_child(cyl)
+		var rmat := StandardMaterial3D.new(); rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		var ring := MeshInstance3D.new(); ring.mesh = ring_m; ring.material_override = rmat; ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ring.visible = false; add_child(ring)
+		var lbl := Label3D.new(); lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED; lbl.no_depth_test = true; lbl.shaded = false; lbl.font_size = 64; lbl.outline_size = 18; lbl.outline_modulate = Color.BLACK; lbl.visible = false; add_child(lbl)
+		markers.append({"cyl": cyl, "cmat": cmat, "ring": ring, "rmat": rmat, "lbl": lbl})
+
+func _init_overlays() -> void:
+	var ov_mat := StandardMaterial3D.new()
+	ov_mat.albedo_texture = atlas_tex; ov_mat.vertex_color_use_as_albedo = true; ov_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ov_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; ov_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ov_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ov_mesh_inst = MeshInstance3D.new(); ov_mesh_inst.material_override = ov_mat; ov_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ov_mesh_inst.extra_cull_margin = 16384.0; add_child(ov_mesh_inst)
+
+	var l_mat := StandardMaterial3D.new()
+	l_mat.albedo_texture = atlas_tex; l_mat.vertex_color_use_as_albedo = true; l_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	l_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; l_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	l_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; l_mat.disable_fog = true; l_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	light_mesh_inst = MeshInstance3D.new(); light_mesh_inst.material_override = l_mat; light_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; light_mesh_inst.extra_cull_margin = 16384.0; add_child(light_mesh_inst)
+
+func _init_bullets_and_particles() -> void:
+	bullet_imm = ImmediateMesh.new()
+	var bmat := StandardMaterial3D.new(); bmat.albedo_color = Color(1.0, 0.914, 0.627, 0.9); bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bullet_inst = MeshInstance3D.new(); bullet_inst.mesh = bullet_imm; bullet_inst.material_override = bmat; bullet_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; bullet_inst.extra_cull_margin = 16384.0; add_child(bullet_inst)
+
+	var qm := QuadMesh.new(); qm.size = Vector2(1.0, 1.0)
+	var ma := ShaderMaterial.new(); ma.shader = load("res://shaders/particle_add.gdshader"); ma.set_shader_parameter("rad_tex", rad_tex)
+	var mm_a := MultiMesh.new(); mm_a.transform_format = MultiMesh.TRANSFORM_3D; mm_a.use_colors = true; mm_a.use_custom_data = true; mm_a.mesh = qm; mm_a.instance_count = 700; mm_a.visible_instance_count = 0
+	pts_add = MultiMeshInstance3D.new(); pts_add.multimesh = mm_a; pts_add.material_override = ma; pts_add.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_add.extra_cull_margin = 16384.0; add_child(pts_add)
+
+	var mn := ShaderMaterial.new(); mn.shader = load("res://shaders/particle_alpha.gdshader"); mn.set_shader_parameter("rad_tex", rad_tex)
+	var mm_n := MultiMesh.new(); mm_n.transform_format = MultiMesh.TRANSFORM_3D; mm_n.use_colors = true; mm_n.use_custom_data = true; mm_n.mesh = qm; mm_n.instance_count = 700; mm_n.visible_instance_count = 0
+	pts_norm = MultiMeshInstance3D.new(); pts_norm.multimesh = mm_n; pts_norm.material_override = mn; pts_norm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_norm.extra_cull_margin = 16384.0; add_child(pts_norm)
+
+# ---------- câmera, projeção e ambiente ----------
+func in_view(x: float, y: float, m: float = 0.0) -> bool:
+	var dx: float = x - CAM["px"]; var dy: float = y - CAM["pz"]
+	var d: float = sqrt(dx * dx + dy * dy)
+	if d < 200.0 + m: return true
+	if d > 1150.0: return false
+	return absf(GMath.ang_diff(atan2(dy, dx), CAM["yaw"])) < 1.05
+
+func proj(x: float, h: float, y: float) -> Dictionary:
+	var wp := Vector3(x, h + GState.world.surf_h(x, y), y)
+	if camera.is_position_behind(wp):
+		return {"x": 0.0, "y": 0.0, "ok": false}
+	var sp: Vector2 = camera.unproject_position(wp)
+	return {"x": sp.x, "y": sp.y, "ok": true}
+
+func update_camera_3(dt: float) -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	CAM["lookT"] -= dt
+	var vp_sz: Vector2 = get_viewport().get_visible_rect().size
+	var aspect: float = vp_sz.x / maxf(vp_sz.y, 1.0)
+	var base_f: float = 70.0 if aspect < 1.0 else 54.0
+	var dist_v: float; var height: float; var look: float; var fov: float
+	if pl["car"] != null:
+		var c: Dictionary = pl["car"]; var sp: float = c["speed"]
+		if CAM["lookT"] <= 0.0:
+			CAM["yaw"] += GMath.ang_diff(c["a"], CAM["yaw"]) * (1.0 - exp(-dt * 3.2))
+		dist_v = 88.0 + minf(40.0, sp * 0.06)
+		height = 34.0 + minf(10.0, sp * 0.015)
+		look = 14.0
+		fov = base_f + minf(14.0, sp * 0.022)
+		CAM["pitch"] += (0.24 - CAM["pitch"]) * (1.0 - exp(-dt * (0.0 if CAM["lookT"] > 0.0 else 1.5)))
+	else:
+		dist_v = 56.0; height = 24.0; look = 15.0
+		fov = base_f * (0.6 if (pl["weapon"] == "sniper" and float(pl.get("aimT", -9.0)) > -1.2) else 1.0)
+	if aspect < 1.0:
+		dist_v *= 1.45; height *= 1.5
+	var zm: float = float(CAM.get("zoom", 1.0))
+	dist_v *= zm; height *= lerpf(1.0, zm, 0.65)
+	CAM["fov"] += (fov - CAM["fov"]) * (1.0 - exp(-dt * 3.0))
+
+	var wrld: Variant = GState.world
+	var fx: float = f["x"]; var fz: float = f["y"]
+	var base_h: float = wrld.surf_h(fx, fz)
+	if pl["car"] != null and pl["car"].get("zc", null) != null:
+		base_h = maxf(base_h, pl["car"]["zc"] - GState.physics.phys_of(pl["car"])["hh"])
+	var fy: float = (12.0 if pl["car"] != null else 16.0) + base_h
+	var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
+	var hd: float = dist_v * cos(CAM["pitch"]) * 1.05
+	var vd: float = height * 0.3 + dist_v * sin(CAM["pitch"]) * 1.25
+	var dd: float = hd
+	var t_s: float = 10.0
+	while t_s <= hd:
+		if wrld.tile_at(fx - cy * t_s, fz - sy * t_s) == GMath.TB:
+			dd = maxf(14.0, t_s - 10.0); break
+		t_s += 8.0
+	var tx: float = fx - cy * dd; var tz: float = fz - sy * dd
+	var ty: float = fy + vd * (dd / maxf(hd, 1.0)) + 4.0
+	for frac in [0.25, 0.5, 0.75, 1.0]:
+		ty = maxf(ty, wrld.ground_h(lerpf(fx, tx, frac), lerpf(fz, tz, frac)) + 10.0 + frac * 6.0)
+	var k: float = 1.0 - exp(-dt * (9.0 if pl["car"] != null else 12.0))
+	if not CAM["init"]:
+		CAM["px"] = tx; CAM["py"] = ty; CAM["pz"] = tz; CAM["init"] = true
+	CAM["px"] += (tx - CAM["px"]) * k; CAM["py"] += (ty - CAM["py"]) * k; CAM["pz"] += (tz - CAM["pz"]) * k
+	CAM["fx"] = fx; CAM["fz"] = fz
+	var sh: float = G["cam"]["shake"] * 0.6
+	camera.position = Vector3(CAM["px"] + (randf() - 0.5) * sh, CAM["py"] + (randf() - 0.5) * sh, CAM["pz"] + (randf() - 0.5) * sh)
+	camera.look_at(Vector3(fx + cy * look, fy + 2.0, fz + sy * look), Vector3.UP)
+	if absf(camera.fov - CAM["fov"]) > 0.1:
+		camera.fov = CAM["fov"]
+	G["cam"]["x"] = fx; G["cam"]["y"] = fz
+	G["cam"]["shake"] *= exp(-dt * 9.0)
+	if G["cam"]["shake"] < 0.15: G["cam"]["shake"] = 0.0
+
+func update_env(dt: float) -> void:
+	env_t -= dt
+	if env_t > 0.0: return
+	env_t = 0.5
+	var n: float = GState.night_k()
+	var h: float = float(GState.G["time"]) / 60.0
+	GState.sky.update_sky(h, n)
+	var g: float = GState.sky.gold
+	var hor: Color = GState.sky.fog_b.lerp(GState.sky.fog_a, 0.6).linear_to_srgb()
+	if water_mat != null:
+		water_mat.set_shader_parameter("u_sky", Vector3(hor.r, hor.g, hor.b))
+		water_mat.set_shader_parameter("u_fog_c", Vector3(hor.r, hor.g, hor.b))
+		water_mat.set_shader_parameter("u_night", n)
+		water_mat.set_shader_parameter("u_sun_d", GState.sky.sun_dir)
+		var sc_mul: float = (1.0 - n) * clampf(GState.sky.sun_dir.y * 12.0 + 0.6, 0.0, 1.0)
+		water_mat.set_shader_parameter("u_sun_c", Vector3(1.0, lerpf(0.93, 0.62, g), lerpf(0.78, 0.3, g)) * sc_mul)
+
+	env.ambient_light_energy = lerpf(lerpf(0.5, 0.62, g), 0.3, n)
+	env.ambient_light_color = Color(lerpf(lerpf(0.92, 1.0, g), 0.55, n), lerpf(lerpf(0.96, 0.8, g), 0.62, n), lerpf(1.0, 0.84, g * (1.0 - n)))
+	sun.light_energy = lerpf(lerpf(1.0, 1.45, g), 0.03, n * (1.0 - g * 0.4))
+	sun.light_color = Color(1.0, lerpf(0.94, 0.66, g), lerpf(0.82, 0.38, g))
+	if Q["shadows"]: sun.shadow_enabled = n < 0.85
+	ocean_mat.albedo_color = Color(lerpf(0.54, 0.12, n), lerpf(0.6, 0.14, n), lerpf(0.29, 0.1, n))
+	bld_mat.set_shader_parameter("emissive_strength", n * 0.72)
+	env.fog_depth_begin = lerpf(700.0, 620.0, n)
+	env.fog_depth_end = lerpf(1750.0, 1680.0, n)
+	env.glow_intensity = lerpf(0.48, 0.78, n)
+	env.glow_hdr_threshold = lerpf(0.78, 0.48, n)
+	vignette_mat.set_shader_parameter("darkness", lerpf(0.3, 0.22, n))
+	vignette_mat.set_shader_parameter("offset", lerpf(0.4, 0.36, n))
+
+func aim_sun() -> void:
+	var ld: Vector3 = GState.sky.light_dir
+	sun.look_at_from_position(ld * 100.0, Vector3.ZERO, Vector3.UP)
+
+# ---------- sincronização de entidades ----------
+func _car_key(c: Dictionary) -> String:
+	return str(c["type"]) + str(c["color"]) + (str(c["stripe"]) if c["stripe"] != null else "") + ("x" if c["dead"] else "")
+
+func _sync_entities(dt: float) -> void:
+	frame_id += 1
+	var G: Dictionary = GState.G
+	var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
+	var wrld: Variant = GState.world; var mb: Variant = GState.mesh_builder
+	var n_k: float = GState.night_k()
+	var siren_on: bool = (int(G["clock"] * 6.0) % 2) == 0
+
+	for c in G["cars"]:
+		c["_seen"] = frame_id
+		if GMath.dist2(c["x"], c["y"], fx, fz) > 1250.0 * 1250.0:
+			if c.get("_m", null) != null: c["_m"]["root"].visible = false
+			continue
+		var key: String = _car_key(c)
+		if c.get("_m", null) == null or c.get("_mk", "") != key:
+			if c.get("_m", null) != null: c["_m"]["root"].queue_free()
+			var md: Dictionary = mb.make_car_node(c)
+			add_child(md["root"])
+			c["_m"] = md; c["_mk"] = key
+			if not mesh_owners.has(c): mesh_owners.append(c)
+		var md: Dictionary = c["_m"]; var root: Node3D = md["root"]; var piv: Node3D = md["piv"]
+		root.visible = true
+		var P: Dictionary = GState.physics.phys_of(c)
+		var base_y: float = (c["zc"] - P["hh"]) if c.get("zc", null) != null else wrld.surf_h(c["x"], c["y"])
+		root.position = Vector3(c["x"], base_y, c["y"])
+		root.rotation = Vector3(0.0, -c["a"], 0.0)
+		if c["spec"].get("moto", 0):
+			var lt: float = 1.35 if int(c.get("down", 0)) != 0 else (clampf(atan(float(c.get("aLat", 0.0)) / MiradorPhysics.PH["G"]), -0.75, 0.75) if (c["driver"] != null or absf(c["speed"]) > 5.0) else 0.14)
+			c["_lean"] = lerpf(float(c.get("_lean", 0.0)), lt, 0.2 if int(c.get("down", 0)) != 0 else 0.18)
+			piv.rotation = Vector3(c["_lean"], 0.0, float(c.get("th", 0.0)))
+		else:
+			piv.rotation = Vector3(float(c.get("ph", 0.0)), 0.0, float(c.get("th", 0.0)))
+		if md["lb"] != null:
+			var lb: Array = md["lb"]
+			lb[0].material_override = (mb.lb_red if siren_on else mb.lb_off) if c["siren"] else mb.lb_off
+			lb[1].material_override = (mb.lb_blue if not siren_on else mb.lb_off) if c["siren"] else mb.lb_off
+			if md["lbHide"]:
+				lb[0].visible = c["siren"] and siren_on; lb[1].visible = c["siren"] and not siren_on
+		var hl_on: bool = n_k > 0.18 and not c["dead"] and c["driver"] != null
+		for h in md["hl"]: h.visible = hl_on
+		for tl in md["tl"]: tl.visible = hl_on
+
+	for p in G["peds"]:
+		p["_seen"] = frame_id
+		var d2: float = GMath.dist2(p["x"], p["y"], fx, fz)
+		var ride: bool = p["car"] != null and p["car"]["spec"].get("moto", 0) and p["car"].get("_m", null) != null and p["car"]["_m"]["root"].visible and d2 < 520.0 * 520.0
+		if (p["car"] != null and not ride) or d2 > 520.0 * 520.0:
+			if p.get("_m", null) != null: p["_m"]["root"].visible = false
+			continue
+		if p.get("_m", null) == null:
+			var S: Dictionary = GState.characters.make_char_node(p)
+			add_child(S["root"])
+			p["_m"] = S
+			if not mesh_owners.has(p): mesh_owners.append(p)
+		var S: Dictionary = p["_m"]; var root: Node3D = S["root"]
+		root.visible = true
+		if ride:
+			var inner: Node3D = p["car"]["_m"]["inner"]
+			var s: Dictionary = p["car"]["spec"]; var ln: float = s["len"]
+			if root.get_parent() != inner:
+				if root.get_parent() != null: root.get_parent().remove_child(root)
+				inner.add_child(root)
+			root.position = Vector3(float(s.get("seatX", -0.14)) * ln, float(s.get("seat", 0.455)) * ln + 0.5 - S["hipH"], 0.0)
+			root.rotation = Vector3.ZERO
+			root.scale = Vector3.ONE
+		else:
+			if root.get_parent() != self:
+				if root.get_parent() != null: root.get_parent().remove_child(root)
+				add_child(root)
+			root.position = Vector3(p["x"], wrld.surf_h(p["x"], p["y"]) + float(p.get("_animY", 0.0)), p["y"])
+			root.rotation = Vector3(0.0, -p["a"], 0.0)
+			root.scale = Vector3.ONE * float(p.get("_animSc", 1.0))
+		S["riding"] = ride
+		S["mesh"].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if d2 < 360.0 * 360.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var vis: bool = in_view(p["x"], p["y"], 40.0)
+		var lod: int = 0 if (vis and d2 < 260.0 * 260.0) else (1 if vis else 3)
+		GState.characters.update_char(p, S, dt, lod)
+		GState.gunpose.place_char_gun(p, S, dt)
+
+	for k in G["pickups"]:
+		k["_seen"] = frame_id
+		if k["cd"] > 0.0 or GMath.dist2(k["x"], k["y"], fx, fz) > 650.0 * 650.0:
+			if k.get("_m", null) != null: k["_m"].visible = false
+			continue
+		if k.get("_m", null) == null:
+			var m: MeshInstance3D = mb.make_pickup_node(k)
+			add_child(m); k["_m"] = m
+			if not mesh_owners.has(k): mesh_owners.append(k)
+		var m: MeshInstance3D = k["_m"]
+		m.visible = true
+		m.position = Vector3(k["x"], wrld.surf_h(k["x"], k["y"]) + 10.0 + sin(k["t"] * 3.0) * 2.5, k["y"])
+		m.rotation.y = k["t"] * 2.0
+
+	for i in range(mesh_owners.size() - 1, -1, -1):
+		var e: Dictionary = mesh_owners[i]
+		if e.get("_seen", 0) != frame_id:
+			var m: Variant = e.get("_m", null)
+			if m is Dictionary and m.has("root"): m["root"].queue_free()
+			elif m is Node: m.queue_free()
+			e["_m"] = null
+			mesh_owners.remove_at(i)
+
+	if G["heli"] != null:
+		if _heli_node == null:
+			_heli_node = mb.make_heli_node(); add_child(_heli_node["root"])
+		var h: Dictionary = G["heli"]
+		var gy: float = wrld.surf_h(h["x"], h["y"])
+		h["_gy"] = gy if not h.has("_gy") else lerpf(h["_gy"], gy, 0.03)
+		_heli_node["root"].position = Vector3(h["x"], h["_gy"] + 150.0, h["y"])
+		_heli_node["root"].rotation = Vector3(0.0, -h["a"], clampf(-sqrt(h["vx"] * h["vx"] + h["vy"] * h["vy"]) * 0.0006, -0.2, 0.0))
+		_heli_node["rotor"].rotation.y = h["rot"]
+		_heli_node["lt"].visible = (int(G["clock"] * 4.0) % 2) == 0
+	elif _heli_node != null:
+		_heli_node["root"].queue_free(); _heli_node = null
+
+func _sync_markers() -> void:
+	var tg: Variant = GState.missions.current_target()
+	var list: Array = GState.missions.active_markers()
+	list.append_array(GState.missions.service_markers())
+	list.sort_custom(func(a, b):
+		var sa: float = -1e12 if a == tg else GMath.dist2(a["x"], a["y"], CAM["px"], CAM["pz"])
+		var sb: float = -1e12 if b == tg else GMath.dist2(b["x"], b["y"], CAM["px"], CAM["pz"])
+		return sa < sb
+	)
+	var t: float = GState.G["clock"]; var wrld: Variant = GState.world
+	for i in range(markers.size()):
+		var o: Dictionary = markers[i]
+		if i >= list.size():
+			o["cyl"].visible = false; o["ring"].visible = false; o["lbl"].visible = false; continue
+		var m: Dictionary = list[i]
+		var r: float = float(m.get("r", 32.0))
+		var tall: float = 40.0 if m.has("key") else (130.0 if (m.get("mission", false) or m == tg) else 90.0)
+		var dc: float = GMath.dist(CAM["px"], CAM["pz"], m["x"], m["y"])
+		var gy: float = wrld.surf_h(m["x"], m["y"])
+		var col := Color(m["color"])
+		o["cyl"].visible = dc > r * 1.3
+		o["cyl"].position = Vector3(m["x"], gy + 0.5 + tall * 0.5, m["y"])
+		o["cyl"].scale = Vector3(r * 0.85, tall, r * 0.85)
+		o["cmat"].albedo_color = Color(col.r, col.g, col.b, 0.22 + 0.08 * sin(t * 4.0))
+		o["ring"].visible = true
+		o["ring"].position = Vector3(m["x"], gy + 1.0, m["y"])
+		var rs: float = r * (0.92 + 0.08 * sin(t * 4.0))
+		o["ring"].scale = Vector3(rs, 1.0, rs)
+		o["rmat"].albedo_color = Color(col.r, col.g, col.b, 0.85)
+		var ltr: String = str(m.get("letter", ""))
+		if not ltr.is_empty() and dc > 110.0:
+			o["lbl"].visible = true; o["lbl"].text = ltr; o["lbl"].modulate = col
+			o["lbl"].position = Vector3(m["x"], gy + (32.0 if m.has("key") else tall + 16.0) + sin(t * 3.0) * 3.0, m["y"])
+			var ss: float = clampf(dc * 0.045, 14.0, 40.0) / 14.0
+			o["lbl"].scale = Vector3.ONE * ss
+		else:
+			o["lbl"].visible = false
+
+func _build_quad_mesh(quads: Array, y_off: float) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	if quads.is_empty(): return mesh
+	var wrld: Variant = GState.world
+	var P := PackedVector3Array(); var C := PackedColorArray(); var U := PackedVector2Array(); var I := PackedInt32Array()
+	var n: int = quads.size()
+	P.resize(n * 4); C.resize(n * 4); U.resize(n * 4); I.resize(n * 6)
+	for k in range(n):
+		var q: Array = quads[k] # [cx, cz, ax, az, bx, bz, Color, solid]
+		var cx: float = q[0]; var cz: float = q[1]; var ax: float = q[2]; var az: float = q[3]; var bx: float = q[4]; var bz: float = q[5]
+		var col: Color = q[6]; var solid: bool = q[7]
+		var b4: int = k * 4
+		var p0x: float = cx - ax - bx; var p0z: float = cz - az - bz
+		var p1x: float = cx + ax - bx; var p1z: float = cz + az - bz
+		var p2x: float = cx + ax + bx; var p2z: float = cz + az + bz
+		var p3x: float = cx - ax + bx; var p3z: float = cz - az + bz
+		P[b4] = Vector3(p0x, y_off + wrld.surf_h(p0x, p0z), p0z)
+		P[b4 + 1] = Vector3(p1x, y_off + wrld.surf_h(p1x, p1z), p1z)
+		P[b4 + 2] = Vector3(p2x, y_off + wrld.surf_h(p2x, p2z), p2z)
+		P[b4 + 3] = Vector3(p3x, y_off + wrld.surf_h(p3x, p3z), p3z)
+		C[b4] = col; C[b4 + 1] = col; C[b4 + 2] = col; C[b4 + 3] = col
+		if solid:
+			U[b4] = Vector2(0.56, 0.1); U[b4 + 1] = Vector2(0.95, 0.1); U[b4 + 2] = Vector2(0.95, 0.9); U[b4 + 3] = Vector2(0.56, 0.9)
+		else:
+			U[b4] = Vector2(0.0, 0.0); U[b4 + 1] = Vector2(0.5, 0.0); U[b4 + 2] = Vector2(0.5, 1.0); U[b4 + 3] = Vector2(0.0, 1.0)
+		var b6: int = k * 6
+		I[b6] = b4; I[b6 + 1] = b4 + 1; I[b6 + 2] = b4 + 2
+		I[b6 + 3] = b4; I[b6 + 4] = b4 + 2; I[b6 + 5] = b4 + 3
+	var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_COLOR] = C; arr[Mesh.ARRAY_TEX_UV] = U; arr[Mesh.ARRAY_INDEX] = I
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+func _sync_overlays() -> void:
+	var G: Dictionary = GState.G; var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
+	var ov_q: Array = []
+	for d in G["decals"]:
+		if ov_q.size() >= 700: break
+		if absf(d["x"] - fx) > 900.0 or absf(d["y"] - fz) > 900.0: continue
+		var fade: float = minf(1.0, d["life"] / 4.0)
+		if d["type"] == "skid":
+			var dx: float = d["x2"] - d["x"]; var dy: float = d["y2"] - d["y"]
+			var l: float = sqrt(dx * dx + dy * dy); if l == 0.0: l = 1.0
+			ov_q.append([(d["x"] + d["x2"]) * 0.5, (d["y"] + d["y2"]) * 0.5, dx * 0.5, dy * 0.5, -dy / l * 1.8, dx / l * 1.8, Color(0.05, 0.05, 0.05, 0.55), true])
+		elif d["type"] == "blood":
+			var r: float = d["r"] * fade
+			ov_q.append([d["x"], d["y"], r, 0.0, 0.0, r * 0.75, Color(0.42, 0.02, 0.04, 0.55), false])
+		elif d["type"] == "scorch":
+			var r: float = d["r"] * 1.4 * fade
+			ov_q.append([d["x"], d["y"], r, 0.0, 0.0, r, Color(0.02, 0.02, 0.02, 0.55), false])
+	if not Q["shadows"] or GState.night_k() > 0.8:
+		for c in G["cars"]:
+			if ov_q.size() >= 700: break
+			if c.get("_m", null) == null or not c["_m"]["root"].visible: continue
+			var ca: float = cos(c["a"]); var sa: float = sin(c["a"])
+			var hl: float = c["spec"]["len"] * 0.5 + 4.0; var hw: float = c["spec"]["wid"] * 0.5 + 4.0
+			ov_q.append([c["x"] + 3.0, c["y"] + 3.0, ca * hl, sa * hl, -sa * hw, ca * hw, Color(0, 0, 0, 0.55), false])
+		for p in G["peds"]:
+			if ov_q.size() >= 700: break
+			if p.get("_m", null) == null or not p["_m"]["root"].visible or not p["alive"]: continue
+			ov_q.append([p["x"] + 1.5, p["y"] + 1.5, 8.0, 0.0, 0.0, 8.0, Color(0, 0, 0, 0.55), false])
+	ov_mesh_inst.mesh = _build_quad_mesh(ov_q, 0.6)
+
+	var l_q: Array = []
+	var n: float = GState.night_k()
+	if n > 0.02:
+		var wc := Color(0.48 * n, 0.4 * n, 0.22 * n, 1.0)
+		for l in lamps:
+			if l_q.size() >= 500: break
+			if absf(l["x"] - fx) > 850.0 or absf(l["y"] - fz) > 850.0: continue
+			l_q.append([l["x"], l["y"], 108.0, 0.0, 0.0, 108.0, wc, false])
+		var wrld: Variant = GState.world
+		for o in wrld.RG["tlights"]:
+			if l_q.size() >= 500: break
+			if absf(o["x"] - fx) > 700.0 or absf(o["y"] - fz) > 700.0: continue
+			var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
+			var col: Color = Color(0.08 * n, 0.45 * n, 0.14 * n, 1.0) if st == "green" else (Color(0.48 * n, 0.36 * n, 0.05 * n, 1.0) if st == "yellow" else Color(0.48 * n, 0.06 * n, 0.05 * n, 1.0))
+			l_q.append([o["x"], o["y"], 28.0, 0.0, 0.0, 28.0, col, false])
+		var beam := Color(0.52 * n, 0.46 * n, 0.3 * n, 1.0)
+		var wash := Color(0.22 * n, 0.2 * n, 0.14 * n, 1.0)
+		var s_on: bool = (int(G["clock"] * 6.0) % 2) == 0
+		for c in G["cars"]:
+			if l_q.size() >= 496: break
+			if c.get("_m", null) == null or not c["_m"]["root"].visible or c["dead"] or c["driver"] == null: continue
+			var ca: float = cos(c["a"]); var sa: float = sin(c["a"])
+			var is_pl: bool = c["driver"]["pk"] == "player"
+			var ln: float = 108.0 if is_pl else 72.0; var wid: float = 24.0 if is_pl else 16.0
+			var off: float = c["spec"]["len"] * 0.5 + (42.0 if is_pl else 32.0)
+			l_q.append([c["x"] + ca * off, c["y"] + sa * off, ca * ln, sa * ln, -sa * wid, ca * wid, beam, false])
+			l_q.append([c["x"] + ca * (off + ln * 0.15), c["y"] + sa * (off + ln * 0.15), ca * ln * 0.55, sa * ln * 0.55, -sa * wid * 1.7, ca * wid * 1.7, wash, false])
+			if c["siren"]:
+				l_q.append([c["x"], c["y"], 55.0, 0.0, 0.0, 55.0, Color(0.7 * n, 0.05, 0.05, 1.0) if s_on else Color(0.05, 0.12, 0.8 * n, 1.0), false])
+		if G["heli"] != null and l_q.size() < 500:
+			var pl: Dictionary = G["player"]["car"] if G["player"]["car"] != null else G["player"]
+			l_q.append([lerpf(G["heli"]["x"], pl["x"], 0.85), lerpf(G["heli"]["y"], pl["y"], 0.85), 75.0, 0.0, 0.0, 75.0, Color(0.7 * n, 0.7 * n, 0.65 * n, 1.0), false])
+	for p in G["parts"]:
+		if l_q.size() >= 500: break
+		if p["type"] == "flash" and p["size"] > 30.0:
+			var a: float = p["life"] / p["max"]
+			l_q.append([p["x"], p["y"], p["size"] * 2.0, 0.0, 0.0, p["size"] * 2.0, Color(a, a * 0.6, a * 0.25, 1.0), false])
+	light_mesh_inst.mesh = _build_quad_mesh(l_q, 0.8)
+
+func _sync_bullets() -> void:
+	bullet_imm.clear_surfaces()
+	var bullets: Array = GState.G["bullets"]
+	var wrld: Variant = GState.world
+	var any: bool = false
+	for b in bullets:
+		if not b["rocket"]: any = true; break
+	if not any: return
+	bullet_imm.surface_begin(Mesh.PRIMITIVE_LINES)
+	var k: int = 0
+	for b in bullets:
+		if b["rocket"] or k >= 399: continue
+		var gy: float = wrld.surf_h(b["x"], b["y"]) + 12.0
+		bullet_imm.surface_add_vertex(Vector3(b["x"], gy, b["y"]))
+		bullet_imm.surface_add_vertex(Vector3(b["x"] - b["vx"] * 0.022, gy, b["y"] - b["vy"] * 0.022))
+		k += 1
+	bullet_imm.surface_end()
+
+func _sync_particles() -> void:
+	var wrld: Variant = GState.world
+	var parts: Array = GState.G["parts"]
+	var bullets: Array = GState.G["bullets"]
+	var mm_a: MultiMesh = pts_add.multimesh; var mm_n: MultiMesh = pts_norm.multimesh
+	var ka: int = 0; var kn: int = 0
+	for p in parts:
+		var pt: String = p["type"]
+		if pt == "text": continue
+		var is_add: bool = pt == "fire" or pt == "flash" or pt == "spark"
+		var a: float = p["life"] / maxf(p["max"], 1e-4)
+		var sz: float = p["size"] * 2.2; var al: float = a
+		if pt == "smoke": sz = p["size"] * (3.2 - a * 1.4); al = a * float(p.get("alpha", 0.55))
+		elif pt == "dust": sz = p["size"] * (2.6 - a * 1.4); al = a * float(p.get("alpha", 0.2))
+		elif pt == "fire": sz = p["size"] * (1.0 + a) * 1.4; al = minf(1.0, a * 1.5)
+		elif pt == "flash": sz = p["size"] * 2.6 * (1.2 - a * 0.4); al = a
+		elif pt == "spark": sz = maxf(2.5, p["size"] * 1.6); al = a
+		elif pt == "debris": sz = p["size"] * 1.6; al = minf(1.0, a * 2.0)
+		var col: Color = p["col"]
+		var pos := Vector3(p["x"], float(p.get("h", 8.0)) + wrld.surf_h(p["x"], p["y"]), p["y"])
+		if is_add and ka < 700:
+			mm_a.set_instance_transform(ka, Transform3D(Basis.IDENTITY, pos))
+			mm_a.set_instance_color(ka, Color(col.r, col.g, col.b, al))
+			mm_a.set_instance_custom_data(ka, Color(sz, 0, 0, 0)); ka += 1
+		elif not is_add and kn < 700:
+			mm_n.set_instance_transform(kn, Transform3D(Basis.IDENTITY, pos))
+			mm_n.set_instance_color(kn, Color(col.r, col.g, col.b, al))
+			mm_n.set_instance_custom_data(kn, Color(sz, 0, 0, 0)); kn += 1
+	for b in bullets:
+		if b["rocket"] and ka < 700:
+			var pos := Vector3(b["x"], 12.0 + wrld.surf_h(b["x"], b["y"]), b["y"])
+			mm_a.set_instance_transform(ka, Transform3D(Basis.IDENTITY, pos))
+			mm_a.set_instance_color(ka, Color(1.0, 0.8, 0.4, 1.0))
+			mm_a.set_instance_custom_data(ka, Color(9.0, 0, 0, 0)); ka += 1
+	mm_a.visible_instance_count = ka
+	mm_n.visible_instance_count = kn
+
+func update_particles(dt: float) -> void:
+	var parts: Array = GState.G["parts"]
+	for i in range(parts.size() - 1, -1, -1):
+		var p: Dictionary = parts[i]
+		p["life"] -= dt
+		if p["life"] <= 0.0: parts.remove_at(i); continue
+		p["x"] += p["vx"] * dt; p["y"] += p["vy"] * dt
+		if p["type"] == "text": p["h"] += 18.0 * dt; continue
+		p["h"] += p["vh"] * dt
+		if p["grav"]:
+			p["vh"] -= 420.0 * dt
+			if p["h"] < 1.0: p["h"] = 1.0; p["vh"] *= -0.3; p["vx"] *= 0.6; p["vy"] *= 0.6
+		var f: float = 1.0 if p["type"] == "smoke" else 3.0
+		var k: float = exp(-f * dt)
+		p["vx"] *= k; p["vy"] *= k
+		if p["type"] == "smoke" or p["type"] == "fire": p["vh"] *= exp(-0.6 * dt)
+	var decs: Array = GState.G["decals"]
+	for i in range(decs.size() - 1, -1, -1):
+		decs[i]["life"] -= dt
+		if decs[i]["life"] <= 0.0: decs.remove_at(i)
+
+func render_3d(dt: float) -> void:
+	if not CAM["ready"]: return
+	update_camera_3(dt)
+	update_env(dt)
+	ensure_chunks(false)
+	ground_pump()
+	GState.sky.mesh_inst.position = camera.position
+	aim_sun()
+	if water_mat != null:
+		water_mat.set_shader_parameter("u_time", GState.G["clock"])
+		water_mat.set_shader_parameter("u_cam_pos", camera.position)
+	GState.sky.mat.set_shader_parameter("u_time", GState.G["clock"])
+	env.fog_light_color = GState.sky.sky_fog_color(CAM["yaw"])
+	_update_trees_3d(dt)
+	GState.grass.update_grass(dt, gfx_level())
+	_sync_entities(dt)
+	_sync_lights()
+	_sync_night_lights()
+	_sync_markers()
+	_sync_overlays()
+	_sync_bullets()
+	_sync_particles()
+
+func gfx_level() -> int:
+	return 2 if Q["post"] else (1 if Q["shadows"] else 0)
+
+func apply_gfx_level(l: int) -> void:
+	Q["post"] = l >= 2; Q["shadows"] = l >= 1
+	if sun != null: sun.shadow_enabled = Q["shadows"]
+	if env != null:
+		env.glow_enabled = Q["post"]
+		env.adjustment_enabled = Q["post"]
+	if vignette_rect != null: vignette_rect.visible = Q["post"]
+
+func gfx_label() -> String:
+	const LBLS: Array = ["Gráficos: leve", "Gráficos: alto (sombras)", "Gráficos: premium (efeitos)"]
+	return LBLS[gfx_level()]

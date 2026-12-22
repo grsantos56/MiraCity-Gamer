@@ -1,0 +1,316 @@
+class_name MiradorHUD
+extends Control
+## HUD 2D e Minimapa circular rotativo (porta src/game/hud.js).
+
+var gps_path: Variant = null
+var wp_path: Variant = null
+var gps_t: float = 0.0
+var _font: Font = null
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_font = ThemeDB.fallback_font
+
+func build_route(from: Dictionary, to: Variant) -> Variant:
+	if to == null: return null
+	if GMath.dist(from["x"], from["y"], to["x"], to["y"]) < 60.0: return null
+	var p: Variant = GState.world.route_points(from["x"], from["y"], to["x"], to["y"])
+	if p != null and not p.is_empty():
+		var out: Array = [{"x": from["x"], "y": from["y"]}]
+		for q in p: out.append({"x": q[0], "y": q[1]})
+		out.append({"x": to["x"], "y": to["y"]})
+		return out
+	return [{"x": from["x"], "y": from["y"]}, {"x": to["x"], "y": to["y"]}]
+
+func refresh_routes() -> void:
+	var pl: Variant = GState.G["player"]
+	if pl == null: return
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	var tg: Variant = GState.missions.current_target()
+	gps_path = build_route(f, tg)
+	wp_path = build_route(f, GState.G["waypoint"]) if GState.G["waypoint"] != null else null
+
+func update_gps(dt: float) -> void:
+	gps_t -= dt
+	if gps_t > 0.0: return
+	gps_t = 0.8
+	refresh_routes()
+
+func place_icons() -> Array:
+	var places: Dictionary = GState.world.PLACES
+	var icons: Array = [
+		["safe", "C", "#4aa3ff"], ["arsenal", "A", "#ff7043"],
+		["paint", "P", "#ff4fa3"], ["hosp", "+", "#ffffff"], ["pol", "D", "#5c7cfa"],
+	]
+	var out: Array = []
+	for ic in icons:
+		var p: Dictionary = places[ic[0]]
+		out.append({"x": p["x"], "y": p["y"], "letter": ic[1], "color": ic[2], "key": ic[0], "small": false})
+	if GState.missions.M == null:
+		for j in GState.jobs.job_markers():
+			out.append({"x": j["x"], "y": j["y"], "letter": j["letter"], "color": j["color"], "key": j["key"], "name": GState.jobs.CAREERS[j["job"]]["name"], "small": true})
+	return out
+
+func _hud_text(txt: String, x: float, y: float, fsize: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	if _font == null or txt.is_empty(): return
+	var sz: Vector2 = _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
+	var px: float = x
+	if align == HORIZONTAL_ALIGNMENT_CENTER: px = x - sz.x * 0.5
+	elif align == HORIZONTAL_ALIGNMENT_RIGHT: px = x - sz.x
+	var py: float = y + sz.y * 0.32
+	var ol: int = maxi(3, int(float(fsize) / 4.5))
+	draw_string_outline(_font, Vector2(px, py), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, ol, Color(0, 0, 0, 0.85))
+	draw_string(_font, Vector2(px, py), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, color)
+
+func _draw_star(cx: float, cy: float, r: float, fill: Color) -> void:
+	var pts := PackedVector2Array()
+	for k in range(10):
+		var rr: float = r * 0.45 if k % 2 == 1 else r
+		var a: float = -PI * 0.5 + float(k) * PI / 5.0
+		pts.append(Vector2(cx + cos(a) * rr, cy + sin(a) * rr))
+	draw_colored_polygon(pts, fill)
+	pts.append(pts[0])
+	draw_polyline(pts, Color.BLACK, 1.8, true)
+
+func _draw() -> void:
+	var G: Dictionary = GState.G
+	if G["mode"] != "play" or G["player"] == null: return
+	var pl: Dictionary = G["player"]
+	var VW: float = size.x; var VH: float = size.y
+	var safe_t: float = 10.0; var safe_r: float = 10.0
+	var R: float = 52.0 if VW < 500.0 else 60.0
+	var mx: float = VW - safe_r - R - 4.0
+	var my: float = safe_t + R + 4.0
+
+	_draw_minimap(mx, my, R)
+
+	# Barras de vida e colete
+	var bw: float = R * 2.0; var bx: float = mx - R; var by: float = my + R + 10.0
+	draw_rect(Rect2(bx - 2.0, by - 2.0, bw + 4.0, 10.0), Color(0, 0, 0, 0.6))
+	var hp_col: Color = Color("#ff9090") if (pl["hp"] < 30.0 and int(G["clock"] * 4.0) % 2 == 1) else Color("#e5484d")
+	draw_rect(Rect2(bx, by, bw * clampf(pl["hp"] / 100.0, 0.0, 1.0), 6.0), hp_col)
+	if pl["armor"] > 0.0:
+		draw_rect(Rect2(bx - 2.0, by + 9.0, bw + 4.0, 8.0), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(bx, by + 11.0, bw * clampf(pl["armor"] / 100.0, 0.0, 1.0), 4.0), Color("#4aa3ff"))
+
+	# Relógio
+	var h: int = int(floor(G["time"] / 60.0)); var mi: int = int(floor(fmod(G["time"], 60.0)))
+	_hud_text("%02d:%02d" % [h, mi], mx, by + (28.0 if pl["armor"] > 0.0 else 20.0), 13, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Dinheiro, estrelas, arma, velocímetro
+	var rx: float = mx - R - 12.0
+	_hud_text(GMath.fmt_money(G["money"]), rx, safe_t + 18.0, 18 if VW < 500.0 else 22, Color("#7dffa1"), HORIZONTAL_ALIGNMENT_RIGHT)
+	var evading: bool = G["wanted"] > 0 and G["unseen"] > 0.6
+	for k in range(5):
+		var sx: float = rx - float(k) * 20.0 - 8.0; var sy: float = safe_t + 44.0
+		var on: bool = k < G["wanted"]
+		var sc: Color = (Color("#888888") if (evading and int(G["clock"] * 4.0) % 2 == 1) else Color("#ffd23f")) if on else Color(1, 1, 1, 0.18)
+		_draw_star(sx, sy, 8.0, sc)
+
+	var w: Dictionary = GState.WEAPONS[pl["weapon"]]
+	var wl: String = str(w["name"]) + ("" if w.get("melee", false) else "  " + str(int(pl["ammo"].get(pl["weapon"], 0))))
+	_hud_text(wl, rx, safe_t + 68.0, 13, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
+	if pl["car"] != null:
+		_hud_text(str(int(round(pl["car"]["speed"] * 0.36))) + " km/h · " + str(pl["car"]["spec"]["name"]), rx, safe_t + 86.0, 12, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_RIGHT)
+		if pl["car"]["burn"] > 0.0 and int(G["clock"] * 5.0) % 2 == 1:
+			_hud_text("CARRO PEGANDO FOGO! SAIA!", VW * 0.5, VH * 0.25, 18, Color("#ff6b3d"), HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Missão: timer / contador / chefe / progresso
+	var M: Variant = GState.missions.M
+	var top_y: float = GState.ui.get_objective_bottom()
+	if M != null and M["timer"] != null:
+		var tm: float = maxf(0.0, float(M["timer"])); var s: int = int(ceil(tm))
+		_hud_text(str(s / 60) + ":%02d" % (s % 60), VW * 0.5, top_y, 24, Color("#ff6b6b") if tm < 10.0 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		top_y += 30.0
+	if M != null and M["counter"] != null:
+		_hud_text(str(M["counter"]), VW * 0.5, top_y, 15, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
+		top_y += 22.0
+	if M != null and M["boss"] != null and M["boss"]["alive"]:
+		var b: Dictionary = M["boss"]; var ww: float = minf(300.0, VW * 0.6)
+		_hud_text(str(b["name"]), VW * 0.5, top_y, 13, Color("#ff8a8a"), HORIZONTAL_ALIGNMENT_CENTER)
+		draw_rect(Rect2(VW * 0.5 - ww * 0.5 - 2.0, top_y + 9.0, ww + 4.0, 10.0), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(VW * 0.5 - ww * 0.5, top_y + 11.0, ww * clampf(b["hp"] / b["maxHp"], 0.0, 1.0), 6.0), Color("#ff3b3b"))
+		top_y += 28.0
+	if M != null and M["progress"] != null:
+		var ww: float = minf(320.0, VW * 0.6); var y: float = VH * 0.72
+		draw_rect(Rect2(VW * 0.5 - ww * 0.5 - 3.0, y - 3.0, ww + 6.0, 18.0), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(VW * 0.5 - ww * 0.5, y, ww * clampf(float(M["progress"]), 0.0, 1.0), 12.0), Color("#ffd23f"))
+
+	# Bússola 3D para o objetivo
+	var tg: Variant = GState.missions.current_target()
+	if tg != null:
+		var f: Dictionary = pl["car"] if pl["car"] != null else pl
+		var rel: float = GMath.ang_diff(atan2(tg["y"] - f["y"], tg["x"] - f["x"]), GState.renderer.CAM["yaw"])
+		var ax: float = VW * 0.5
+		var ay: float = (top_y + 34.0) if VH > VW else (VH - 44.0)
+		var col := Color(str(tg.get("color", "#ffd23f")))
+		var ca: float = cos(rel); var sa: float = sin(rel)
+		var base_pts: Array = [Vector2(0, -20), Vector2(13, 8), Vector2(0, 2), Vector2(-13, 8)]
+		var arrow := PackedVector2Array()
+		for bp in base_pts:
+			arrow.append(Vector2(ax + bp.x * ca - bp.y * sa, ay + bp.x * sa + bp.y * ca))
+		draw_colored_polygon(arrow, col)
+		arrow.append(arrow[0])
+		draw_polyline(arrow, Color.BLACK, 2.5, true)
+		var dm: int = int(round(GMath.dist(f["x"], f["y"], tg["x"], tg["y"]) / 10.0))
+		_hud_text(str(dm) + " m", ax, ay + 22.0, 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		var sp: Dictionary = GState.renderer.proj(tg["x"], 30.0, tg["y"])
+		if sp["ok"] and sp["x"] > 0.0 and sp["x"] < VW and sp["y"] > 0.0 and sp["y"] < VH and dm > 8:
+			_hud_text(str(dm) + " m", sp["x"], sp["y"] - 8.0, 12, col, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Textos flutuantes e nomes
+	for p in G["parts"]:
+		if p["type"] != "text": continue
+		var s: Dictionary = GState.renderer.proj(p["x"], float(p.get("h", 24.0)), p["y"])
+		if not s["ok"]: continue
+		var col: Color = p["color"] if p["color"] is Color else Color(str(p["color"]))
+		col.a = minf(1.0, float(p["life"]) / float(p["max"]) * 2.0)
+		_hud_text(str(p["txt"]), s["x"], s["y"], 15, col, HORIZONTAL_ALIGNMENT_CENTER)
+	for p in G["peds"]:
+		if not p["alive"] or p["car"] != null: continue
+		if not (p["boss"] or (p["name"] != null and not str(p["name"]).is_empty())): continue
+		var mesh_ref: Variant = p.get("_m", null)
+		if mesh_ref == null or not mesh_ref["root"].visible: continue
+		var s: Dictionary = GState.renderer.proj(p["x"], 26.0, p["y"])
+		if not s["ok"]: continue
+		_hud_text(str(p["name"]), s["x"], s["y"], 12, Color("#ff6b6b") if p["boss"] else Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Mira automática
+	if G["aimT"] > 0.0 and G["aimAt"] != null:
+		var e: Dictionary = G["aimAt"]
+		var s: Dictionary = GState.renderer.proj(e["x"], 10.0 if e["kind"] == "car" else 13.0, e["y"])
+		if s["ok"]:
+			var ac: Color = Color("#888888") if (e["kind"] == "ped" and not e["alive"]) else Color("#ff4040")
+			draw_arc(Vector2(s["x"], s["y"]), 11.0, 0.0, TAU, 24, ac, 2.5, true)
+			draw_line(Vector2(s["x"] - 17.0, s["y"]), Vector2(s["x"] - 6.0, s["y"]), ac, 2.5)
+			draw_line(Vector2(s["x"] + 6.0, s["y"]), Vector2(s["x"] + 17.0, s["y"]), ac, 2.5)
+			draw_line(Vector2(s["x"], s["y"] - 17.0), Vector2(s["x"], s["y"] - 6.0), ac, 2.5)
+			draw_line(Vector2(s["x"], s["y"] + 6.0), Vector2(s["x"], s["y"] + 17.0), ac, 2.5)
+
+	# Dano, vida baixa, morto/preso, fade
+	if G["hurt"] > 0.0:
+		var ha: float = float(G["hurt"]) * 0.42
+		var bw_h: float = minf(VW, VH) * 0.16
+		draw_rect(Rect2(0, 0, VW, bw_h), Color(0.78, 0, 0, ha * 0.65))
+		draw_rect(Rect2(0, VH - bw_h, VW, bw_h), Color(0.78, 0, 0, ha * 0.65))
+		draw_rect(Rect2(0, bw_h, bw_h, VH - bw_h * 2.0), Color(0.78, 0, 0, ha * 0.65))
+		draw_rect(Rect2(VW - bw_h, bw_h, bw_h, VH - bw_h * 2.0), Color(0.78, 0, 0, ha * 0.65))
+	if pl["hp"] < 25.0 and pl["alive"]:
+		draw_rect(Rect2(0, 0, VW, VH), Color(0.47, 0, 0, 0.15 + 0.1 * sin(G["clock"] * 6.0)))
+	if G["deadT"] > 0.0:
+		var a: float = clampf((4.0 - float(G["deadT"])) / 2.0, 0.0, 0.75)
+		draw_rect(Rect2(0, 0, VW, VH), Color(0.08, 0.12, 0.35, a) if G["deadKind"] == "busted" else Color(0.24, 0, 0, a))
+	if G["fade"] > 0.0:
+		draw_rect(Rect2(0, 0, VW, VH), Color(0, 0, 0, clampf(float(G["fade"]), 0.0, 1.0)))
+
+func _draw_minimap(cx: float, cy: float, R: float) -> void:
+	var G: Dictionary = GState.G; var pl: Dictionary = G["player"]
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	var wrld: Variant = GState.world
+	var k: float = R / 1500.0
+	var th: float = -PI * 0.5 - float(GState.renderer.CAM["yaw"])
+	var ct: float = cos(th); var st: float = sin(th)
+	var P: Callable = func(x: float, y: float) -> Vector2:
+		var dx: float = (x - f["x"]) * k; var dy: float = (y - f["y"]) * k
+		return Vector2(cx + dx * ct - dy * st, cy + dx * st + dy * ct)
+
+	# Fundo azul água do minimapa + mapa texturizado recortado em círculo
+	draw_circle(Vector2(cx, cy), R, Color("#2a83c0"))
+	var map_tex: Texture2D = GState.ground_draw.map_tex
+	if map_tex != null:
+		var segs: int = 44
+		var pts := PackedVector2Array(); var uvs := PackedVector2Array(); var cols := PackedColorArray()
+		var c_inv: float = cos(-th); var s_inv: float = sin(-th)
+		var col_t := Color(1, 1, 1, 0.92)
+		for i in range(segs):
+			var a: float = float(i) / float(segs) * TAU
+			var dx: float = cos(a) * R; var dy: float = sin(a) * R
+			pts.append(Vector2(cx + dx, cy + dy))
+			var ux: float = dx * c_inv - dy * s_inv
+			var uy: float = dx * s_inv + dy * c_inv
+			uvs.append(Vector2((f["x"] + ux / k) / wrld.WW, (f["y"] + uy / k) / wrld.WH))
+			cols.append(col_t)
+		draw_polygon(pts, cols, uvs, map_tex)
+
+	# Rota GPS roxa (recortada ao raio do minimapa)
+	var mini: Variant = wp_path if wp_path != null else gps_path
+	if mini != null and mini.size() > 1:
+		var prev: Vector2 = P.call(mini[0]["x"], mini[0]["y"])
+		for i in range(1, mini.size()):
+			var cur: Vector2 = P.call(mini[i]["x"], mini[i]["y"])
+			var d0: float = prev.distance_to(Vector2(cx, cy))
+			var d1: float = cur.distance_to(Vector2(cx, cy))
+			if d0 < R or d1 < R:
+				var p0: Vector2 = prev if d0 <= R else Vector2(cx, cy) + (prev - Vector2(cx, cy)).normalized() * R
+				var p1: Vector2 = cur if d1 <= R else Vector2(cx, cy) + (cur - Vector2(cx, cy)).normalized() * R
+				draw_line(p0, p1, Color("#c77dff"), 3.0, true)
+			prev = cur
+
+	# Ícones de lugares e bicos
+	for ic in place_icons():
+		var pt: Vector2 = P.call(ic["x"], ic["y"])
+		if pt.distance_to(Vector2(cx, cy)) > R - 6.0: continue
+		draw_rect(Rect2(pt.x - 6.0, pt.y - 6.0, 12.0, 12.0), Color("#111111"))
+		if _font != null:
+			var sz: Vector2 = _font.get_string_size(ic["letter"], HORIZONTAL_ALIGNMENT_LEFT, -1, 9)
+			draw_string(_font, Vector2(pt.x - sz.x * 0.5, pt.y + sz.y * 0.3), ic["letter"], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(ic["color"]))
+
+	# Polícia, inimigos, blips de missão, helicóptero
+	var center_v := Vector2(cx, cy)
+	for c in G["cars"]:
+		if not c["spec"].get("police", false) or c["dead"] or c["driver"] == null: continue
+		var pt: Vector2 = P.call(c["x"], c["y"])
+		if pt.distance_to(center_v) > R - 3.0: continue
+		draw_circle(pt, 3.5, Color("#ff3030") if int(G["clock"] * 5.0) % 2 == 1 else Color("#3b6bff"))
+	for p in G["peds"]:
+		if not p["alive"] or p["car"] != null: continue
+		if p["pk"] == "cop" or (p["hostile"] and p["mission"] != null) or (p["pk"] == "gang" and p["state"] == "attack"):
+			var pt: Vector2 = P.call(p["x"], p["y"])
+			if pt.distance_to(center_v) > R - 3.0: continue
+			draw_circle(pt, 2.6, Color("#6b8cff") if p["pk"] == "cop" else Color("#ff3b3b"))
+	var M: Variant = GState.missions.M
+	if M != null and M.has("blips"):
+		for b in M["blips"]:
+			if b.get("alive", true) == false or b.get("dead", false): continue
+			var pt: Vector2 = P.call(b["x"], b["y"])
+			if pt.distance_to(center_v) > R - 3.0: continue
+			draw_circle(pt, 3.8, Color(str(b.get("blipColor", "#ff3b3b"))))
+			draw_arc(pt, 3.8, 0.0, TAU, 12, Color.BLACK, 1.0, true)
+	if G["heli"] != null:
+		var pt: Vector2 = P.call(G["heli"]["x"], G["heli"]["y"])
+		if pt.distance_to(center_v) <= R - 3.0:
+			draw_rect(Rect2(pt.x - 4.0, pt.y - 4.0, 8.0, 8.0), Color("#ff3030"))
+
+	# Marcadores ativos (missões + objetivo + waypoint, presos à borda)
+	var tg: Variant = GState.missions.current_target()
+	for m in GState.missions.active_markers():
+		var pt: Vector2 = P.call(m["x"], m["y"])
+		var d: float = pt.distance_to(center_v)
+		if d > R - 7.0:
+			if m != tg and not m.has("letter"): continue
+			pt = center_v + (pt - center_v) / d * (R - 7.0)
+		var rad: float = 6.0 if m == tg else 5.0
+		draw_circle(pt, rad, Color(str(m["color"])))
+		draw_arc(pt, rad, 0.0, TAU, 16, Color.BLACK, 1.5, true)
+		if m.has("letter") and _font != null:
+			var l: String = str(m["letter"])
+			var sz: Vector2 = _font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, 8)
+			draw_string(_font, Vector2(pt.x - sz.x * 0.5, pt.y + sz.y * 0.3), l, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("#111111"))
+
+	# Seta do jogador
+	var pa: float = float(f["a"]) + th
+	var pca: float = cos(pa); var psa: float = sin(pa)
+	var pl_base: Array = [Vector2(8, 0), Vector2(-5, -5.5), Vector2(-2, 0), Vector2(-5, 5.5)]
+	var pl_poly := PackedVector2Array()
+	for bp in pl_base:
+		pl_poly.append(Vector2(cx + bp.x * pca - bp.y * psa, cy + bp.x * psa + bp.y * pca))
+	draw_colored_polygon(pl_poly, Color.WHITE)
+	pl_poly.append(pl_poly[0])
+	draw_polyline(pl_poly, Color.BLACK, 1.5, true)
+
+	# Borda dupla + Norte
+	draw_arc(center_v, R, 0.0, TAU, 48, Color(0, 0, 0, 0.75), 3.0, true)
+	draw_arc(center_v, R - 2.0, 0.0, TAU, 48, Color(1, 1, 1, 0.6), 1.5, true)
+	var nx: float = cx + cos(th - PI * 0.5) * (R - 9.0)
+	var ny: float = cy + sin(th - PI * 0.5) * (R - 9.0)
+	_hud_text("N", nx, ny, 10, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)

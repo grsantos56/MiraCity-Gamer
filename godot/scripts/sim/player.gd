@@ -1,0 +1,396 @@
+class_name MiradorPlayer
+extends RefCounted
+## Controle do jogador: troca de armas, mira automática, tiro a pé / do carro,
+## entrar/sair de veículos e movimentação relativa à câmera.
+
+func cycle_weapon() -> void:
+	var pl: Dictionary = GState.G["player"]
+	var owned: Array = []
+	for w in GState.WORDER:
+		if w == "fists" or pl["ammo"].has(w):
+			owned.append(w)
+	var i: int = owned.find(pl["weapon"])
+	pl["weapon"] = owned[(i + 1) % owned.size()]
+	var suffix: String = "" if pl["weapon"] == "fists" else (" · " + str(int(pl["ammo"].get(pl["weapon"], 0))) + " balas")
+	GState.ui.toast(GState.WEAPONS[pl["weapon"]]["name"] + suffix, 1.4)
+	GState.audio.sfx("click", 0.0, 0.0, 1.0)
+
+func find_target(x: float, y: float, facing: float, range_v: float, wide: bool) -> Variant:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	var best: Variant = null
+	var bs: float = 1e18
+	var max_ad: float = 1.2 if wide else 0.75
+	for p in G["peds"]:
+		if not p["alive"] or p == pl or p["car"] != null or p["invuln"]: continue
+		var hostile: bool = (p["hostile"] and p["pk"] != "npc") or (p["pk"] == "cop" and G["wanted"] > 0) or (p["pk"] == "gang" and p["state"] == "attack") or p["state"] == "fight"
+		var d: float = GMath.dist(x, y, p["x"], p["y"])
+		if d > range_v or d < 1.0: continue
+		var ad: float = absf(GMath.ang_diff(atan2(p["y"] - y, p["x"] - x), facing))
+		if not hostile and ad > max_ad: continue
+		if not GState.collision.los(x, y, p["x"], p["y"]): continue
+		var s: float = d * (1.0 + ad * 0.9) * (0.3 if hostile else 1.0)
+		if s < bs: bs = s; best = {"x": p["x"], "y": p["y"], "e": p}
+	for c in G["cars"]:
+		if c["dead"] or c == pl["car"]: continue
+		var hostile: bool = (c["spec"].get("police", 0) and c["driver"] != null and G["wanted"] > 0) or (c["mission"] != null and c["driver"] != null and c["driver"]["pk"] == "gang")
+		if not hostile: continue
+		var d: float = GMath.dist(x, y, c["x"], c["y"])
+		if d > range_v or d < 1.0: continue
+		var ad: float = absf(GMath.ang_diff(atan2(c["y"] - y, c["x"] - x), facing))
+		if not GState.collision.los(x, y, c["x"], c["y"]): continue
+		var s: float = d * (1.0 + ad * 0.9) * 0.3
+		if s < bs: bs = s; best = {"x": c["x"], "y": c["y"], "e": c}
+	if G["heli"] != null:
+		var h: Dictionary = G["heli"]
+		var d: float = GMath.dist(x, y, h["x"], h["y"])
+		if d <= range_v and d >= 1.0 and GState.collision.los(x, y, h["x"], h["y"]):
+			var ad: float = absf(GMath.ang_diff(atan2(h["y"] - y, h["x"] - x), facing))
+			var s: float = d * (1.0 + ad * 0.9) * 0.3
+			if s < bs: bs = s; best = {"x": h["x"], "y": h["y"], "e": h}
+	return best
+
+func player_fire() -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	if pl["fireCd"] > 0.0: return
+	var w: Dictionary = GState.WEAPONS[pl["weapon"]]
+	if w.get("melee", 0):
+		GState.melee.punch(); return
+	if int(pl["ammo"].get(pl["weapon"], 0)) <= 0:
+		var alt: String = "fists"
+		for i in range(GState.WORDER.size() - 1, -1, -1):
+			var k: String = GState.WORDER[i]
+			if k != "fists" and int(pl["ammo"].get(k, 0)) > 0:
+				alt = k; break
+		GState.ui.toast("Sem munição!", 1.2)
+		pl["weapon"] = alt; pl["fireCd"] = 0.3; return
+	var yaw: float = GState.renderer.CAM["yaw"]
+	var tgt: Variant = find_target(pl["x"], pl["y"], yaw, w["range"], false)
+	var ang: float = atan2(tgt["y"] - pl["y"], tgt["x"] - pl["x"]) if tgt != null else yaw
+	if tgt != null:
+		G["aimAt"] = tgt["e"]; G["aimT"] = 0.35
+	pl["a"] = ang; pl["aimT"] = 0.45
+	GState.combat.fire_bullet(pl, pl["x"] + cos(ang) * 14.0, pl["y"] + sin(ang) * 14.0, ang, w)
+	pl["ammo"][pl["weapon"]] -= 1
+	pl["fireCd"] = w["rate"]
+	var shake_v: float = 5.0 if w.get("rocket", 0) else (4.0 if (pl["weapon"] == "shotgun" or pl["weapon"] == "sniper") else 1.2)
+	G["cam"]["shake"] = maxf(G["cam"]["shake"], shake_v)
+
+func drive_by() -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	var c: Dictionary = pl["car"]
+	if pl["fireCd"] > 0.0: return
+	var wk: String = pl["weapon"]
+	if wk == "fists":
+		wk = ""
+		for k in ["smg", "pistol", "rifle", "shotgun", "sniper"]:
+			if int(pl["ammo"].get(k, 0)) > 0: wk = k; break
+		if wk.is_empty():
+			pl["fireCd"] = 0.5; GState.ui.toast("Sem arma para atirar do carro", 1.4); return
+	if int(pl["ammo"].get(wk, 0)) <= 0: return
+	var w: Dictionary = GState.WEAPONS[wk]
+	var tgt: Variant = find_target(c["x"], c["y"], GState.renderer.CAM["yaw"], w["range"] * 0.9, true)
+	if tgt != null:
+		G["aimAt"] = tgt["e"]; G["aimT"] = 0.35
+	var ang: float = atan2(tgt["y"] - c["y"], tgt["x"] - c["x"]) if tgt != null else c["a"]
+	var off: float = c["spec"]["len"] * 0.5 + 8.0
+	var ox: float = c["x"] + cos(ang) * (c["spec"]["wid"] * 0.5 + 8.0) if tgt != null else c["x"] + cos(c["a"]) * off
+	var oy: float = c["y"] + sin(ang) * (c["spec"]["wid"] * 0.5 + 8.0) if tgt != null else c["y"] + sin(c["a"]) * off
+	GState.combat.fire_bullet(pl, ox, oy, ang, w)
+	pl["ammo"][wk] -= 1; pl["fireCd"] = w["rate"] * 1.15
+
+func _door_geometry(c: Dictionary, pl: Dictionary, prefer_side: float = 0.0) -> Dictionary:
+	var fx: float = cos(c["a"]); var fy: float = sin(c["a"])
+	var moto: bool = bool(c["spec"].get("moto", 0))
+	var off: float = c["spec"]["wid"] * 0.5 + (8.0 if moto else 10.5)
+	var seat_back: float = -c["spec"]["len"] * (float(c["spec"].get("seatX", -0.14)) if moto else 0.04)
+	var sx: float = c["x"] - fx * seat_back
+	var sy: float = c["y"] - fy * seat_back
+	var side: float = prefer_side
+	if side == 0.0:
+		# Lado esquerdo do motorista (+1) primeiro; se bloqueado, lado direito (-1)
+		var lx: float = sx + fy * off; var ly: float = sy - fx * off
+		var rx: float = sx - fy * off; var ry: float = sy + fx * off
+		var lp: Vector2 = GState.collision.circle_push(lx, ly, pl["r"])
+		var l_ok: bool = lp.x == 0.0 and lp.y == 0.0 and not GState.world.solid_at(lx, ly)
+		var rp: Vector2 = GState.collision.circle_push(rx, ry, pl["r"])
+		var r_ok: bool = rp.x == 0.0 and rp.y == 0.0 and not GState.world.solid_at(rx, ry)
+		if l_ok and r_ok:
+			side = 1.0 if GMath.dist2(pl["x"], pl["y"], lx, ly) <= GMath.dist2(pl["x"], pl["y"], rx, ry) + 200.0 else -1.0
+		elif l_ok:
+			side = 1.0
+		elif r_ok:
+			side = -1.0
+		else:
+			side = 1.0
+	var dx: float = sx + fy * off * side
+	var dy: float = sy - fx * off * side
+	return {"dx": dx, "dy": dy, "sx": sx, "sy": sy, "side": side, "moto": moto}
+
+func try_enter_exit() -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	if not pl["alive"] or G["deadT"] > 0.0 or G["freeze"] or GState.ui.dialog_open: return
+	if pl.get("exitAnim", null) != null: return
+	var ea: Variant = pl.get("enterAnim", null)
+	if ea != null:
+		if ea["phase"] == "approach":
+			_clear_car_anim(pl)
+		return
+	if pl["car"] != null:
+		exit_car(); return
+	var best: Variant = null; var bd: float = 1e9
+	for c in G["cars"]:
+		if c["dead"]: continue
+		var d: float = GMath.dist(pl["x"], pl["y"], c["x"], c["y"]) - c["spec"]["len"] * 0.5
+		if d < bd: bd = d; best = c
+	if best != null and bd < 38.0:
+		start_enter_car(best)
+	else:
+		GState.ui.toast("Chegue mais perto de um carro", 1.4)
+
+func _clear_car_anim(pl: Dictionary) -> void:
+	pl["enterAnim"] = null
+	pl["exitAnim"] = null
+	pl["_carPose"] = null
+	pl["_animY"] = 0.0
+	pl["_animSc"] = 1.0
+
+func start_enter_car(c: Dictionary) -> void:
+	var pl: Dictionary = GState.G["player"]
+	if pl["down"] > 0.0: return
+	if c["burn"] > 0.0:
+		GState.ui.toast("Esse carro está pegando fogo!"); return
+	var dg: Dictionary = _door_geometry(c, pl, 0.0)
+	pl["atk"] = null; pl["vx"] = 0.0; pl["vy"] = 0.0
+	pl["enterAnim"] = {
+		"car": c, "phase": "approach", "side": dg["side"], "moto": dg["moto"],
+		"t": 0.0, "dur": 0.36 if dg["moto"] else 0.48, "fromX": pl["x"], "fromY": pl["y"], "jacked": false,
+	}
+
+func _jack_driver(c: Dictionary, pl: Dictionary) -> void:
+	var G: Dictionary = GState.G
+	if c["driver"] == null or c["driver"] == pl: return
+	var d: Dictionary = c["driver"]
+	var cr: int = int(c["crew"])
+	c["crew"] = 0
+	GState.vehicles.bail_out(c, false)
+	if d["pk"] == "civ":
+		if randf() < 0.2:
+			d["state"] = "fight"; d["fleeT"] = 10.0; d["threat"] = pl; d["strafe"] = 1.0 if randf() < 0.5 else -1.0
+		else:
+			d["state"] = "flee"; d["fleeT"] = 8.0; d["threat"] = pl
+		GState.combat.crime_seen(2.0)
+	elif d["pk"] == "cop":
+		d["state"] = "chase"; GState.combat.crime(4.0); GState.combat.set_min_wanted(1)
+		for _k in range(cr):
+			var q: Dictionary = GState.make_ped("cop", d["x"] + GMath.rnd(-8.0, 8.0), d["y"] + GMath.rnd(-8.0, 8.0), {"weapon": "pistol"})
+			q["state"] = "chase"
+	elif d["pk"] == "gang":
+		d["state"] = "attack"; d["hostile"] = true
+	G["stats"]["stolen"] += 1
+	GState.audio.sfx("jack", c["x"], c["y"], 1.0)
+
+func enter_car(c: Dictionary, silent: bool = false, from_anim: bool = false) -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	if pl["down"] > 0.0 and not silent: return
+	_clear_car_anim(pl)
+	pl["down"] = 0.0; c["down"] = 0
+	if c["burn"] > 0.0 and not silent:
+		GState.ui.toast("Esse carro está pegando fogo!"); return
+	_jack_driver(c, pl)
+	c["driver"] = pl; pl["car"] = c; c["ai"] = {"mode": "player"}; c["parked"] = false; c["siren"] = false; c["hold"] = false
+	pl["lastCar"] = c; pl["vx"] = 0.0; pl["vy"] = 0.0
+	if not silent and not from_anim:
+		GState.audio.sfx("door", c["x"], c["y"], 1.0)
+	if not G["radioSet"]:
+		G["radioSet"] = true
+		GState.audio.set_station(1, false)
+	if c["spec"].get("som", 0) and int(GState.audio.AU["station"]) == 0:
+		GState.audio.set_station(int(c["spec"]["som"]), false)
+	if int(GState.audio.AU["station"]) > 0 and not silent:
+		GState.ui.toast("Rádio: " + GState.audio.station_name(int(GState.audio.AU["station"])) + "  (R troca · O lista)", 2.8)
+
+func exit_car(silent: bool = false) -> void:
+	var pl: Dictionary = GState.G["player"]
+	var c: Variant = pl["car"]
+	if c == null: return
+	_clear_car_anim(pl)
+	var fx: float = cos(c["a"]); var fy: float = sin(c["a"])
+	var moto: bool = bool(c["spec"].get("moto", 0))
+	var off: float = c["spec"]["wid"] * 0.5 + 12.0
+	var lo: float = c["spec"]["len"] * 0.5 + 12.0
+	var cands: Array = [[fy * off, -fx * off, 1.0], [-fy * off, fx * off, -1.0], [fx * lo, fy * lo, 1.0], [-fx * lo, -fy * lo, 1.0]]
+	var ox: float = cands[0][0]; var oy: float = cands[0][1]; var side: float = cands[0][2]
+	for ab in cands:
+		var push: Vector2 = GState.collision.circle_push(c["x"] + ab[0], c["y"] + ab[1], pl["r"])
+		if push.x == 0.0 and push.y == 0.0 and not GState.world.solid_at(c["x"] + ab[0], c["y"] + ab[1]):
+			ox = ab[0]; oy = ab[1]; side = ab[2]; break
+	var to_x: float = c["x"] + ox; var to_y: float = c["y"] + oy
+	var from_x: float = lerpf(c["x"], to_x, 0.35); var from_y: float = lerpf(c["y"], to_y, 0.35)
+	pl["car"] = null; c["driver"] = null; c["ai"] = {"mode": "parked"}; c["lastDriver"] = pl
+	c["throttle"] = 0.0; c["steer"] = 0.0; c["hb"] = false
+	pl["kx"] = 0.0; pl["ky"] = 0.0; pl["a"] = c["a"]
+	if silent:
+		pl["x"] = to_x; pl["y"] = to_y
+	else:
+		pl["x"] = from_x; pl["y"] = from_y
+		if c.has("phv"): c["phv"] += 0.35 * side
+		pl["exitAnim"] = {"t": 0.0, "dur": 0.28, "fromX": from_x, "fromY": from_y, "toX": to_x, "toY": to_y, "moto": moto, "side": side}
+		GState.audio.sfx("door", c["x"], c["y"], 1.0)
+
+func _tick_car_anim(pl: Dictionary, dt: float) -> bool:
+	var ea: Variant = pl.get("enterAnim", null)
+	if ea != null:
+		var c: Dictionary = ea["car"]
+		if c["dead"] or c["burn"] > 0.0 or not GState.G["cars"].has(c) or pl["down"] > 0.0:
+			_clear_car_anim(pl); return false
+		var dg: Dictionary = _door_geometry(c, pl, float(ea["side"]))
+		var dx: float = dg["dx"]; var dy: float = dg["dy"]
+		var sx: float = dg["sx"]; var sy: float = dg["sy"]
+		var moto: bool = bool(ea["moto"])
+		var side: float = float(ea["side"])
+		if ea["phase"] == "approach":
+			ea["t"] += dt
+			var dist_d: float = GMath.dist(pl["x"], pl["y"], dx, dy)
+			if dist_d > 140.0 or ea["t"] > 1.3:
+				if dist_d > 75.0:
+					_clear_car_anim(pl); return false
+			if dist_d < 10.0 or ea["t"] > 1.0:
+				ea["phase"] = "board"; ea["t"] = 0.0
+				ea["fromX"] = pl["x"]; ea["fromY"] = pl["y"]
+				pl["vx"] = 0.0; pl["vy"] = 0.0; pl["svx"] = 0.0; pl["svy"] = 0.0; pl["moving"] = false; pl["run"] = false
+				if c["driver"] != null and c["driver"] != pl:
+					_jack_driver(c, pl)
+					ea["jacked"] = true
+				GState.audio.sfx("door", c["x"], c["y"], 1.0)
+				if c.has("phv"): c["phv"] += 0.35 * side
+				return true
+			var spd: float = (130.0 if dist_d > 24.0 else 95.0) * GState.FOOT_K
+			var ang: float = atan2(dy - pl["y"], dx - pl["x"])
+			pl["a"] = ang
+			pl["vx"] = cos(ang) * spd; pl["vy"] = sin(ang) * spd
+			pl["run"] = dist_d > 26.0
+			# Se o carro estiver se movendo devagar, desacelera um pouco para o jogador embarcar
+			if c["driver"] == null and c["speed"] < 40.0: c["hb"] = true
+			return true
+		else: # "board"
+			ea["t"] += dt
+			var u: float = clampf(float(ea["t"]) / float(ea["dur"]), 0.0, 1.0)
+			pl["vx"] = 0.0; pl["vy"] = 0.0; pl["svx"] = 0.0; pl["svy"] = 0.0; pl["moving"] = false; pl["run"] = false
+			var face_car: float = atan2(sy - float(ea["fromY"]), sx - float(ea["fromX"]))
+			if moto:
+				var k: float = u * u * (3.0 - 2.0 * u)
+				pl["x"] = lerpf(float(ea["fromX"]), sx, k)
+				pl["y"] = lerpf(float(ea["fromY"]), sy, k)
+				pl["a"] = face_car + GMath.ang_diff(c["a"], face_car) * k
+				pl["_animY"] = 4.2 * sin(k * PI)
+				pl["_animSc"] = 1.0
+				pl["_carPose"] = {"kind": "mount", "u": k, "side": side}
+			else:
+				if u < 0.35:
+					var ko: float = u / 0.35
+					pl["x"] = lerpf(float(ea["fromX"]), dx, ko * 0.5)
+					pl["y"] = lerpf(float(ea["fromY"]), dy, ko * 0.5)
+					pl["a"] = face_car
+					pl["_animY"] = 0.0
+					pl["_animSc"] = 1.0
+					pl["_carPose"] = {"kind": "open", "u": ko, "side": side}
+				else:
+					var ke: float = (u - 0.35) / 0.65
+					var ks: float = ke * ke * (3.0 - 2.0 * ke)
+					pl["x"] = lerpf(dx, sx, ks)
+					pl["y"] = lerpf(dy, sy, ks)
+					pl["a"] = face_car + GMath.ang_diff(c["a"], face_car) * ks
+					pl["_animY"] = -3.8 * sin(ks * PI * 0.72)
+					pl["_animSc"] = lerpf(1.0, 0.55, clampf((u - 0.80) / 0.20, 0.0, 1.0))
+					pl["_carPose"] = {"kind": "enter", "u": ks, "side": side}
+			if u >= 1.0:
+				if c.has("vz"): c["vz"] -= 8.0
+				if c.has("phv"): c["phv"] -= 0.45 * side
+				enter_car(c, false, true)
+			return true
+
+	var ex: Variant = pl.get("exitAnim", null)
+	if ex != null:
+		ex["t"] += dt
+		var u: float = clampf(float(ex["t"]) / float(ex["dur"]), 0.0, 1.0)
+		var k: float = u * u * (3.0 - 2.0 * u)
+		pl["vx"] = 0.0; pl["vy"] = 0.0; pl["svx"] = 0.0; pl["svy"] = 0.0; pl["moving"] = false; pl["run"] = false
+		pl["x"] = lerpf(float(ex["fromX"]), float(ex["toX"]), k)
+		pl["y"] = lerpf(float(ex["fromY"]), float(ex["toY"]), k)
+		if bool(ex["moto"]):
+			pl["_animY"] = 3.5 * sin(k * PI)
+			pl["_animSc"] = 1.0
+			pl["_carPose"] = {"kind": "exit_moto", "u": k, "side": float(ex["side"])}
+		else:
+			pl["_animY"] = -3.2 * (1.0 - k)
+			pl["_animSc"] = lerpf(0.62, 1.0, clampf(k * 1.4, 0.0, 1.0))
+			pl["_carPose"] = {"kind": "exit", "u": k, "side": float(ex["side"])}
+		if u >= 1.0:
+			_clear_car_anim(pl)
+		return true
+	return false
+
+func update_player(dt: float) -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	pl["fireCd"] -= dt; pl["aimT"] -= dt
+	var c: Variant = pl["car"]
+	if not pl["alive"] or G["deadT"] > 0.0 or G["freeze"] or GState.ui.dialog_open:
+		_clear_car_anim(pl)
+		pl["vx"] = 0.0; pl["vy"] = 0.0
+		if c != null: c["throttle"] = 0.0; c["steer"] = 0.0; c["hb"] = true
+		return
+	if _tick_car_anim(pl, dt):
+		return
+	if pl["down"] > 0.0 and c == null:
+		pl["vx"] = 0.0; pl["vy"] = 0.0; return
+	if c == null and not pl["rag"] and GState.world.solid_at(pl["x"], pl["y"]):
+		pl["stuckT"] = float(pl.get("stuckT", 0.0)) + dt
+		if pl["stuckT"] > 0.5:
+			var f: Dictionary = GState.world.free_spot(pl["x"], pl["y"])
+			pl["x"] = f["x"]; pl["y"] = f["y"]; pl["stuckT"] = 0.0
+	else:
+		pl["stuckT"] = 0.0
+
+	var inp: Variant = GState.input_mgr
+	var in_d: Dictionary = inp.IN
+	var mv: Dictionary = inp.move_vec()
+	if c != null:
+		if mv["kb"]:
+			var k: Dictionary = in_d["keys"]
+			c["throttle"] = 1.0 if k.get("u", false) else (-1.0 if k.get("d", false) else 0.0)
+			c["steer"] = (1.0 if k.get("r", false) else 0.0) - (1.0 if k.get("l", false) else 0.0)
+		elif mv["m"] > 0.12:
+			var fy: float = -mv["y"]; var sx: float = mv["x"]
+			c["throttle"] = (0.35 if absf(sx) > 0.3 else 0.0) if absf(fy) < 0.18 else clampf(fy * 1.35, -1.0, 1.0)
+			c["steer"] = clampf(sx * 1.55, -1.0, 1.0)
+		else:
+			c["throttle"] = 0.0; c["steer"] = 0.0
+		c["hb"] = bool(in_d["alt"])
+		if bool(in_d["fire"]): drive_by()
+		G["stats"]["dist"] += c["speed"] * dt
+	else:
+		var sp: float = (135.0 if bool(in_d["alt"]) else 100.0) * GState.FOOT_K
+		var CAM: Dictionary = GState.renderer.CAM
+		var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
+		var fwd: float = -mv["y"]; var side: float = mv["x"]
+		var wx: float = cy * fwd - sy * side
+		var wy: float = sy * fwd + cy * side
+		pl["vx"] = wx * sp; pl["vy"] = wy * sp
+		if mv["m"] > 0.1 and pl["aimT"] <= 0.0 and pl["atk"] == null:
+			pl["a"] = atan2(wy, wx)
+		elif pl["atk"] == null and pl["foe"] != null and pl["weapon"] == "fists" and GMath.dist(pl["x"], pl["y"], pl["foe"]["x"], pl["foe"]["y"]) < 45.0:
+			pl["a"] += GMath.ang_diff(atan2(pl["foe"]["y"] - pl["y"], pl["foe"]["x"] - pl["x"]), pl["a"]) * minf(1.0, dt * 8.0)
+		if mv["m"] > 0.3 and CAM["lookT"] <= 0.0 and fwd > 0.2:
+			CAM["yaw"] += GMath.ang_diff(pl["a"], CAM["yaw"]) * dt * 1.1 * mv["m"]
+		pl["run"] = mv["m"] > 0.7 or bool(in_d["alt"])
+		if bool(in_d["fire"]) and pl["weapon"] == "fists" and pl["fireCd"] > 0.0 and pl["fireCd"] < 0.25:
+			pl["punchQ"] = true
+		if bool(in_d["fire"]) or (pl.get("punchQ", false) and pl["weapon"] == "fists" and pl["fireCd"] <= 0.0):
+			if pl["fireCd"] <= 0.0: pl["punchQ"] = false
+			player_fire()
