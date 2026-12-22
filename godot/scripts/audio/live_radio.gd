@@ -200,11 +200,15 @@ func select_station(idx: int) -> void:
 	_mutex.unlock()
 
 func update_radio(dt: float, target_vol: float) -> void:
-	_vol_linear = lerpf(_vol_linear, target_vol, minf(1.0, dt * 8.0))
-	if current_index <= 0:
+	var rate: float = 24.0 if target_vol <= 0.0005 else 8.0
+	_vol_linear = lerpf(_vol_linear, target_vol, minf(1.0, dt * rate))
+	if current_index <= 0 or (target_vol <= 0.0005 and _vol_linear <= 0.002):
+		_vol_linear = 0.0
 		for p in _players:
+			p.volume_db = -80.0
 			if p.playing: p.stop()
-		is_streaming_ok = false
+		if current_index <= 0:
+			is_streaming_ok = false
 		return
 
 	_mutex.lock()

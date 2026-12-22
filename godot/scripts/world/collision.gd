@@ -1,6 +1,36 @@
 class_name MiradorCollision
 extends RefCounted
-## Colisão com o mundo (grade de tiles, empurrão de círculo, linha de visão e distância de segmento).
+## Colisão com o mundo (grade de tiles, postes, semáforos, máquinas de comida, linha de visão e segmento).
+
+const POLE_CELL: float = 120.0
+var _pole_grid: Dictionary = {} # cell_key -> Array of [x, y, radius]
+var _poles_built: bool = false
+
+func rebuild_poles() -> void:
+	_pole_grid.clear()
+	_poles_built = true
+	var w: Variant = GState.world
+	if w == null: return
+	var add_obs: Callable = func(ox: float, oy: float, rad: float) -> void:
+		var k: int = int(floor(ox / POLE_CELL)) * 100000 + int(floor(oy / POLE_CELL))
+		var cell: Variant = _pole_grid.get(k, null)
+		if cell == null:
+			cell = []
+			_pole_grid[k] = cell
+		cell.append([ox, oy, rad])
+	# Postes de iluminação e semáforos
+	for o in w.decor:
+		var tp: String = str(o.get("type", ""))
+		if tp == "lamp":
+			add_obs.call(float(o["x"]), float(o["y"]), 1.6)
+		elif tp == "tlight":
+			add_obs.call(float(o["x"]), float(o["y"]), 1.8)
+	# Semáforos adicionais do grafo viário (caso não estejam em decor)
+	for tl in w.RG.get("tlights", []):
+		add_obs.call(float(tl["x"]), float(tl["y"]), 1.8)
+	# Máquinas de lanches
+	for vm in GState.G.get("vending", []):
+		add_obs.call(float(vm["x"]), float(vm["y"]), 6.2)
 
 func circle_push(x: float, y: float, r: float, water_ok: bool = false) -> Vector2:
 	var w: Variant = GState.world
@@ -48,6 +78,35 @@ func circle_push(x: float, y: float, r: float, water_ok: bool = false) -> Vector
 					var k: float = (r - d) / d
 					px += dx * k
 					py += dy * k
+
+	# Colisão sólida com postes, semáforos e máquinas de comida (a pé e de carro)
+	if not _poles_built:
+		rebuild_poles()
+	if not _pole_grid.is_empty():
+		var X2: float = x + px
+		var Y2: float = y + py
+		var pad: float = r + 8.0
+		var gx0: int = int(floor((X2 - pad) / POLE_CELL))
+		var gx1: int = int(floor((X2 + pad) / POLE_CELL))
+		var gy0: int = int(floor((Y2 - pad) / POLE_CELL))
+		var gy1: int = int(floor((Y2 + pad) / POLE_CELL))
+		for gy in range(gy0, gy1 + 1):
+			for gx in range(gx0, gx1 + 1):
+				var cell: Variant = _pole_grid.get(gx * 100000 + gy, null)
+				if cell == null: continue
+				for ob in cell:
+					var rr: float = r + float(ob[2])
+					var dx: float = (x + px) - float(ob[0])
+					var dy: float = (y + py) - float(ob[1])
+					var d2: float = dx * dx + dy * dy
+					if d2 < rr * rr:
+						if d2 < 1e-6:
+							px += rr
+						else:
+							var d: float = sqrt(d2)
+							var k: float = (rr - d) / d
+							px += dx * k
+							py += dy * k
 	return Vector2(px, py)
 
 func los(x0: float, y0: float, x1: float, y1: float) -> bool:

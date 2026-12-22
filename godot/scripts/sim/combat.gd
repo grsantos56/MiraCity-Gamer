@@ -305,10 +305,17 @@ func random_lane(px: float, py: float, r0: float, r1: float, need_off: bool, fil
 		if d < r0 or d > r1: continue
 		if need_off and GState.renderer.in_view(L["x"], L["y"], 60.0): continue
 		var blocked: bool = false
+		var near_cnt: int = 0
+		var edge_cnt: int = 0
 		for c in GState.G["cars"]:
-			if GMath.dist2(c["x"], c["y"], L["x"], L["y"]) < 80.0 * 80.0:
+			var d2c: float = GMath.dist2(c["x"], c["y"], L["x"], L["y"])
+			if d2c < 190.0 * 190.0:
 				blocked = true; break
-		if blocked: continue
+			if d2c < 300.0 * 300.0:
+				near_cnt += 1
+			if c["ai"] is Dictionary and int(c["ai"].get("ei", -1)) == int(L["ei"]):
+				edge_cnt += 1
+		if blocked or near_cnt >= 2 or edge_cnt >= 2: continue
 		return L
 	return null
 
@@ -490,7 +497,7 @@ func give_weapon(w: String, amt: int) -> void:
 func spawn_traffic(initial: bool) -> Variant:
 	var G: Dictionary = GState.G
 	var pl: Dictionary = G["player"]["car"] if G["player"]["car"] != null else G["player"]
-	var L: Variant = random_lane(pl["x"], pl["y"], 150.0, 1100.0, false) if initial else random_lane(pl["x"], pl["y"], 550.0, 1300.0, true, func(e): return e["c"] <= 5)
+	var L: Variant = random_lane(pl["x"], pl["y"], 220.0, 1200.0, false) if initial else random_lane(pl["x"], pl["y"], 560.0, 1350.0, true, func(e): return e["c"] <= 5)
 	if L == null: return null
 	var cop: bool = G["wanted"] == 0 and randf() < 0.06
 	var c: Dictionary = GState.make_car("policia" if cop else GMath.pick(GState.CIV_TYPES), L["x"], L["y"], L["a"])
@@ -555,7 +562,7 @@ func spawn_parked(initial: bool) -> Variant:
 			if d < 560.0 or d > 1000.0 or GState.renderer.in_view(x, y, 60.0): continue
 		var busy: bool = false
 		for c in GState.G["cars"]:
-			if GMath.dist2(c["x"], c["y"], x, y) < 90.0 * 90.0: busy = true; break
+			if GMath.dist2(c["x"], c["y"], x, y) < 160.0 * 160.0: busy = true; break
 		if busy: continue
 		var ang: float = atan2(p["dy"], p["dx"]) + (0.0 if side > 0.0 else PI)
 		var c: Dictionary = GState.make_car(GMath.pick(GState.CIV_TYPES), x, y, ang)
@@ -583,8 +590,8 @@ func manage_spawns(dt: float) -> void:
 		if c["mission"] != null or c == pl["car"] or c == pl.get("lastCar", null): continue
 		var d: float = GMath.dist(c["x"], c["y"], fx, fy)
 		var keep: bool = c["spec"].get("police", 0) and c["driver"] != null and G["wanted"] > 0 and d < 2200.0
-		var jam: bool = c["ai"].has("J") and float(c["ai"].get("wait", 0.0)) > 25.0 and d > 450.0
-		if not keep and (jam or d > (1000.0 if c["dead"] else 1700.0)) and not GState.renderer.in_view(c["x"], c["y"], 100.0):
+		var jam: bool = c["ai"].has("J") and float(c["ai"].get("wait", 0.0)) > 14.0 and d > 240.0
+		if not keep and (jam or d > (1000.0 if c["dead"] else 1700.0)) and not GState.renderer.in_view(c["x"], c["y"], 80.0):
 			if c["driver"] != null: c["driver"]["remove"] = true
 			cars.remove_at(i)
 	var peds: Array = G["peds"]
@@ -605,6 +612,6 @@ func manage_spawns(dt: float) -> void:
 		elif c["parked"] and c["driver"] == null: parked_c += 1
 	for p in peds:
 		if p["alive"] and p["car"] == null and p["pk"] == "civ": peds_c += 1
-	if traffic_c < int(round(lerpf(20.0, 13.0, n))): spawn_traffic(false)
-	if peds_c < int(round(lerpf(26.0, 12.0, n))): spawn_ped(false)
-	if parked_c < 6: spawn_parked(false)
+	if traffic_c < int(round(lerpf(14.0, 9.0, n))): spawn_traffic(false)
+	if peds_c < int(round(lerpf(24.0, 12.0, n))): spawn_ped(false)
+	if parked_c < 5: spawn_parked(false)

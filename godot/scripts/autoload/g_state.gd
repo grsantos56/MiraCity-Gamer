@@ -158,7 +158,7 @@ func make_car(type_name: String, x: float, y: float, a: float, o: Dictionary = {
 		"skidL": null, "skidR": null, "hornT": 0.0, "smokeT": 0.0,
 		"name": o.get("name", null), "lastPlayer": 0.0,
 		"parked": false, "invuln": bool(o.get("invuln", false)),
-		"down": 0, "mudo": false, "lastDriver": null, "lastHitBy": null,
+		"down": 0, "mudo": false, "radioSt": 0, "keepRadio": false, "playerOwnedRadio": false, "lastDriver": null, "lastHitBy": null,
 		"onDestroy": null, "blipColor": null,
 	}
 	G["cars"].append(c)

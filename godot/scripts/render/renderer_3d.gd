@@ -180,6 +180,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	_build_lights_3d()
 	_build_signs()
 	_build_vending_machines()
+	GState.collision.rebuild_poles()
 	_init_night_lights()
 	_init_overlays()
 	_init_bullets_and_particles()
@@ -1143,6 +1144,20 @@ func _sync_entities(dt: float) -> void:
 		var hl_on: bool = car_hl_on(c, n_k)
 		for h in md["hl"]: h.visible = hl_on
 		for tl in md["tl"]: tl.visible = hl_on
+		# Animação das rodas: rotação conforme velocidade + esterço esquerda/direita nas dianteiras
+		var wh: Variant = md.get("wheels", null)
+		if wh != null:
+			var wr: float = maxf(2.0, float(wh["r"]))
+			var vf: float = float(c.get("vf", 0.0))
+			var w_spin: float = fposmod(float(c.get("_wSpin", 0.0)) - (vf * dt) / wr, TAU)
+			c["_wSpin"] = w_spin
+			var tgt_st: float = -float(c.get("steer", 0.0)) * 0.38
+			var w_st: float = lerpf(float(c.get("_wSteer", 0.0)), tgt_st, minf(1.0, dt * 14.0))
+			c["_wSteer"] = w_st
+			for fp in wh["front"]:
+				fp.rotation.y = w_st
+			for sm in wh["spin"]:
+				sm.rotation.z = w_spin
 
 	for p in G["peds"]:
 		p["_seen"] = frame_id

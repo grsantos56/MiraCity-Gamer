@@ -134,6 +134,11 @@ func ai_stuck(c: Dictionary, dt: float, want: float) -> bool:
 		c["hb"] = false
 		return true
 	if want == 0.0:
+		ai["stuck"] = 0.0
+		return false
+	var why_s: String = str(ai.get("why", ""))
+	if why_s == "carro" or why_s == "sinal" or why_s == "sinal2" or why_s == "fila" or why_s == "vez" or why_s == "saida" or why_s == "colado" or why_s == "pessoa":
+		ai["stuck"] = 0.0
 		return false
 	if want > 25.0 and c["speed"] < 8.0:
 		ai["stuck"] = float(ai.get("stuck", 0.0)) + dt
@@ -671,10 +676,14 @@ func update_ped(p: Dictionary, dt: float) -> void:
 	p["cool"] -= dt
 	if p["pk"] != "player":
 		if GState.world.solid_at(p["x"], p["y"]):
-			p["wallT"] = float(p.get("wallT", 0.0)) + dt
-			if p["wallT"] > 1.0:
-				var f: Dictionary = GState.world.free_spot(p["x"], p["y"], 200.0)
-				p["x"] = f["x"]; p["y"] = f["y"]; p["wallT"] = 0.0; p["wps"] = null; p.erase("pe")
+			var spush: Vector2 = GState.collision.circle_push(p["x"], p["y"], p["r"])
+			if spush.x != 0.0 or spush.y != 0.0:
+				p["x"] += spush.x; p["y"] += spush.y; p["wallT"] = 0.0
+			else:
+				p["wallT"] = float(p.get("wallT", 0.0)) + dt
+				if p["wallT"] > 1.8:
+					var f: Dictionary = GState.world.free_spot(p["x"], p["y"], 90.0)
+					p["x"] = f["x"]; p["y"] = f["y"]; p["wallT"] = 0.0; p["wps"] = null; p.erase("pe")
 		else:
 			p["wallT"] = 0.0
 		update_ped_ai(p, dt)
@@ -733,31 +742,37 @@ func ped_car_collide(p: Dictionary, c: Dictionary) -> void:
 			if p["pk"] != "player":
 				p["blocked"] = true; keep_slide(p)
 				var s: float = float(p["slide"])
-				p["kx"] += -ny * s * 90.0; p["ky"] += nx * s * 90.0
+				p["kx"] += -ny * s * 32.0; p["ky"] += nx * s * 32.0
 			return
 
 func dodge_cars() -> void:
+	var wrld: Variant = GState.world
 	for c in GState.G["cars"]:
 		if c["dead"]: continue
 		var spd: float = c["speed"]
-		if spd < 40.0: continue
+		if spd < 45.0: continue
 		var fx: float = c["vx"] / spd; var fy: float = c["vy"] / spd
-		var look: float = 110.0 if spd >= 120.0 else 70.0
-		var half: float = c["spec"]["wid"] * 0.5 + 10.0
+		var look: float = 95.0 if spd >= 120.0 else 64.0
+		var half: float = c["spec"]["wid"] * 0.5 + 8.0
 		for p in GState.G["peds"]:
 			if not p["alive"] or p["car"] != null or p["pk"] == "player" or p["dodged"] > 0.0: continue
 			var rx: float = p["x"] - c["x"]; var ry: float = p["y"] - c["y"]
 			var f: float = rx * fx + ry * fy
 			if f < 0.0 or f > look: continue
 			var l: float = -rx * fy + ry * fx
-			if absf(l) > half + 8.0: continue
+			if absf(l) > half + 6.0: continue
 			p["dodged"] = 1.4 if spd >= 100.0 else 0.9
-			var s: float = 1.0 if l > 0.0 else -1.0
+			var s: float = 1.0 if l >= 0.0 else -1.0
+			# Só dá passo lateral suave se o destino não for parede (evita empurrar/teleportar NPC)
+			var sx: float = -fy * s; var sy: float = fx * s
+			if wrld.solid_at(p["x"] + sx * 18.0, p["y"] + sy * 18.0):
+				sx = -sx; sy = -sy; s = -s
 			p["slide"] = int(s); keep_slide(p); p["blocked"] = true
-			var push_k: float = 240.0 if spd >= 100.0 else 140.0
-			p["kx"] += -fy * s * push_k; p["ky"] += fx * s * push_k
-			if spd >= 80.0 and p["pk"] == "civ" and p["state"] == "wander":
-				p["state"] = "flee"; p["threat"] = c; p["fleeT"] = 3.2
+			if not wrld.solid_at(p["x"] + sx * 14.0, p["y"] + sy * 14.0):
+				var push_k: float = 48.0 if spd >= 100.0 else 32.0
+				p["kx"] += sx * push_k; p["ky"] += sy * push_k
+			if spd >= 85.0 and p["pk"] == "civ" and p["state"] == "wander":
+				p["state"] = "flee"; p["threat"] = c; p["fleeT"] = 2.6
 	for p in GState.G["peds"]:
 		if p["dodged"] > 0.0:
 			p["dodged"] -= 0.016
