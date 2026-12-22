@@ -235,6 +235,36 @@ func nearest_node(x: float, y: float) -> int:
 			best = i
 	return best
 
+func _heap_push(hn: Array, hd: Array, node: int, dist: float) -> void:
+	hn.append(node)
+	hd.append(dist)
+	var i: int = hn.size() - 1
+	while i > 0:
+		var p: int = (i - 1) >> 1
+		if float(hd[p]) <= dist:
+			break
+		hn[i] = hn[p]; hd[i] = hd[p]
+		i = p
+	hn[i] = node; hd[i] = dist
+
+func _heap_pop(hn: Array, hd: Array) -> int:
+	var top: int = int(hn[0])
+	var last_n: int = int(hn.pop_back())
+	var last_d: float = float(hd.pop_back())
+	var sz: int = hn.size()
+	if sz > 0:
+		var i: int = 0
+		while true:
+			var l: int = (i << 1) + 1
+			if l >= sz: break
+			var r: int = l + 1
+			var c: int = r if (r < sz and float(hd[r]) < float(hd[l])) else l
+			if last_d <= float(hd[c]): break
+			hn[i] = hn[c]; hd[i] = hd[c]
+			i = c
+		hn[i] = last_n; hd[i] = last_d
+	return top
+
 func dijkstra(s: int, g: int) -> Variant:
 	var nodes: Array = RG["nodes"]
 	var edges: Array = RG["edges"]
@@ -254,24 +284,27 @@ func dijkstra(s: int, g: int) -> Variant:
 	done.resize(N)
 	done.fill(0)
 	D[s] = 0.0
-	while true:
-		var u: int = -1
-		var bd: float = INF
-		for i in range(N):
-			if done[i] == 0 and D[i] < bd:
-				bd = D[i]
-				u = i
-		if u < 0 or u == g:
-			break
+	var hn: Array = []
+	var hd: Array = []
+	_heap_push(hn, hd, s, 0.0)
+	while not hn.is_empty():
+		var u: int = _heap_pop(hn, hd)
+		if done[u] != 0:
+			continue
 		done[u] = 1
+		if u == g:
+			break
+		var du: float = D[u]
 		for ei in nodes[u]["adj"]:
 			var e: Dictionary = edges[ei]
 			var v: int = e["b"] if e["a"] == u else e["a"]
-			var nd: float = D[u] + e["len"]
+			if done[v] != 0: continue
+			var nd: float = du + float(e["len"])
 			if nd < D[v]:
 				D[v] = nd
 				P[v] = u
 				PE[v] = ei
+				_heap_push(hn, hd, v, nd)
 	if is_inf(D[g]):
 		return null
 	var rnodes: Array = [g]
@@ -330,31 +363,34 @@ func route_points(x0: float, y0: float, x1: float, y1: float) -> Variant:
 	done.fill(0)
 	D[ea["a"]] = minf(D[ea["a"]], A["s"])
 	D[ea["b"]] = minf(D[ea["b"]], ea["len"] - A["s"])
+	var hn: Array = []
+	var hd: Array = []
+	_heap_push(hn, hd, ea["a"], D[ea["a"]])
+	if ea["b"] != ea["a"]:
+		_heap_push(hn, hd, ea["b"], D[ea["b"]])
 	var ga: int = eb["a"]
 	var gb: int = eb["b"]
 	var left: int = 1 if ga == gb else 2
-	while true:
-		var u: int = -1
-		var bd: float = INF
-		for i in range(N):
-			if done[i] == 0 and D[i] < bd:
-				bd = D[i]
-				u = i
-		if u < 0:
-			break
+	while not hn.is_empty():
+		var u: int = _heap_pop(hn, hd)
+		if done[u] != 0:
+			continue
 		done[u] = 1
 		if u == ga or u == gb:
 			left -= 1
 			if left <= 0:
 				break
+		var du: float = D[u]
 		for ei in nodes[u]["adj"]:
 			var e: Dictionary = edges[ei]
 			var v: int = e["b"] if e["a"] == u else e["a"]
-			var nd: float = D[u] + e["len"]
+			if done[v] != 0: continue
+			var nd: float = du + float(e["len"])
 			if nd < D[v]:
 				D[v] = nd
 				P[v] = u
 				PE[v] = ei
+				_heap_push(hn, hd, v, nd)
 	var ca: float = D[ga] + B["s"]
 	var cb: float = D[gb] + (eb["len"] - B["s"])
 	if is_inf(ca) and is_inf(cb):

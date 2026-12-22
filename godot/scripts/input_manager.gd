@@ -118,6 +118,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not G["paused"]: GState.player_ctrl.try_enter_exit()
 			elif k == KEY_Q:
 				if not G["paused"]: GState.player_ctrl.cycle_weapon()
+			elif k == KEY_L:
+				if not G["paused"]: GState.player_ctrl.toggle_headlights()
+			elif k == KEY_H:
+				if not G["paused"]: GState.player_ctrl.honk_horn()
+			elif k == KEY_V:
+				if not G["paused"]: GState.renderer.cycle_cam_mode()
+			elif k == KEY_C:
+				if not G["paused"]: GState.renderer.toggle_cam_focus(false)
+			elif k == KEY_TAB:
+				if not G["paused"] and GState.renderer.CAM.get("focus", null) != null:
+					GState.renderer.toggle_cam_focus(true)
+					get_viewport().set_input_as_handled()
 			elif k == KEY_R:
 				if not G["paused"]: GState.audio.next_station()
 			elif k == KEY_O:
@@ -188,3 +200,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_cursor_free(false)
 			elif not _cursor_free:
 				IN["fire"] = mb.pressed
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			if not _cursor_free:
+				GState.renderer.toggle_cam_focus(false)

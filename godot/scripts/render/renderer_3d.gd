@@ -5,7 +5,7 @@ extends Node3D
 ## grama, marcadores, decalques/luzes no chão, tiros, partículas e pós-processamento.
 
 var Q: Dictionary = {"shadows": true, "post": true}
-var CAM: Dictionary = {"yaw": PI * 0.5, "pitch": 0.26, "lookT": 0.0, "px": 0.0, "py": 40.0, "pz": 0.0, "fx": 0.0, "fz": 0.0, "dist": 60.0, "zoom": 1.0, "fov": 54.0, "ready": false, "init": false}
+var CAM: Dictionary = {"yaw": PI * 0.5, "pitch": 0.26, "lookT": 0.0, "px": 0.0, "py": 40.0, "pz": 0.0, "fx": 0.0, "fz": 0.0, "dist": 60.0, "zoom": 1.0, "mode": 0, "focus": null, "focusName": "", "fov": 54.0, "ready": false, "init": false}
 
 const CHUNK_R: int = 2
 const SUN_HALF: float = 470.0
@@ -32,6 +32,8 @@ var gdet_tex: ImageTexture = null
 
 var chunk_idx: Dictionary = {}
 var g_chunks: Dictionary = {}
+var _chunk_cache: Dictionary = {} # chunks ocultos reutilizáveis (evita rebuild + re-bake ao voltar)
+var _ground_shader: Shader = null
 var ec_x: int = -99
 var ec_y: int = -99
 var ec_done: bool = false
@@ -45,6 +47,9 @@ var tl_mats: Dictionary = {}
 var trees_3d_on: bool = false
 var tr3_list: Array = []
 var tr3_xforms: Array = []
+var tr3_grid: Dictionary = {} # cell -> PackedFloat32Array (12 floats por árvore)
+var _tr3_buf_n: PackedFloat32Array = PackedFloat32Array()
+var _tr3_buf_f: PackedFloat32Array = PackedFloat32Array()
 var tr3_near: MultiMeshInstance3D = null
 var tr3_far: MultiMeshInstance3D = null
 var tr3_t: float = 9.0
@@ -52,8 +57,12 @@ var tr3_fx: float = 1e9
 var tr3_fz: float = 1e9
 
 var markers: Array = []
+var _marker_cache: Array = []
+var _marker_t: float = 9.0
 var ov_mesh_inst: MeshInstance3D = null
+var _ov_mesh: ArrayMesh = null
 var light_mesh_inst: MeshInstance3D = null
+var _light_mesh: ArrayMesh = null
 var bullet_inst: MeshInstance3D = null
 var bullet_imm: ImmediateMesh = null
 var pts_add: MultiMeshInstance3D = null
@@ -71,6 +80,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	rad_tex = GState.mesh_builder.make_rad_tex()
 	atlas_tex = GState.mesh_builder.make_atlas_tex()
 	gdet_tex = GData.get_tex("gramaHD", true)
+	_ground_shader = load("res://shaders/ground.gdshader")
 
 	# Câmera
 	camera = Camera3D.new()
@@ -87,16 +97,12 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	env.ambient_light_energy = 0.5
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color("#cfe6f3")
-	env.fog_depth_begin = 700.0
-	env.fog_depth_end = 1750.0
-	env.fog_density = 1.0
+	# Sem névoa branca (clima ensolarado de Mirador - MA)
+	env.fog_enabled = false
 	env.glow_enabled = Q["post"]
-	env.glow_intensity = 0.48
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 0.78
+	env.glow_intensity = 0.32
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.18
 	env.adjustment_enabled = Q["post"]
 	env.adjustment_saturation = 1.08
 	env.adjustment_contrast = 1.06
@@ -167,6 +173,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 			lamps.append({"x": o["x"], "y": o["y"]})
 	_build_lights_3d()
 	_build_signs()
+	_build_vending_machines()
 	_init_night_lights()
 	_init_overlays()
 	_init_bullets_and_particles()
@@ -252,7 +259,7 @@ func _terrain_mesh(cx: int, cy: int) -> ArrayMesh:
 
 func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/ground.gdshader")
+	m.shader = _ground_shader if _ground_shader != null else load("res://shaders/ground.gdshader")
 	m.set_shader_parameter("albedo_tex", tex)
 	if gdet_tex != null:
 		m.set_shader_parameter("g_det", gdet_tex)
@@ -262,11 +269,21 @@ func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
 	return m
 
 func _build_chunk(cx: int, cy: int) -> void:
+	var key: int = cx * 1000 + cy
+	# Reutiliza chunk em cache se o jogador já passou por aqui (0 ms!)
+	if _chunk_cache.has(key):
+		var cached: Dictionary = _chunk_cache[key]
+		_chunk_cache.erase(key)
+		cached["node"].visible = true
+		g_chunks[key] = cached
+		return
 	var CHP: float = GMath.CHP
 	var node := Node3D.new()
 	add_child(node)
-	var qtex: ImageTexture = GState.ground_draw.make_quick_chunk_tex(cx, cy)
-	var gmat: ShaderMaterial = _make_ground_mat(qtex)
+	var cached_tex: Variant = GState.ground_draw.get_cached_tex(key, 1)
+	var init_tex: Texture2D = cached_tex["tex"] if cached_tex != null else GState.ground_draw.make_quick_chunk_tex(cx, cy)
+	var init_lod: int = int(cached_tex["lod"]) if cached_tex != null else 0
+	var gmat: ShaderMaterial = _make_ground_mat(init_tex)
 	var gm := MeshInstance3D.new()
 	gm.mesh = _terrain_mesh(cx, cy)
 	gm.material_override = gmat
@@ -309,7 +326,7 @@ func _build_chunk(cx: int, cy: int) -> void:
 			wm.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
 			var wmi := MeshInstance3D.new(); wmi.mesh = wm; wmi.material_override = wire_mat; wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; node.add_child(wmi)
 
-	g_chunks[cx * 1000 + cy] = {"node": node, "gmat": gmat, "cx": cx, "cy": cy, "lod": 0}
+	g_chunks[key] = {"node": node, "gmat": gmat, "cx": cx, "cy": cy, "lod": init_lod}
 
 func ensure_chunks(force: bool) -> void:
 	var CHP: float = GMath.CHP
@@ -331,20 +348,34 @@ func ensure_chunks(force: bool) -> void:
 		var x: int = item[1]; var y: int = item[2]
 		var k: int = x * 1000 + y
 		if g_chunks.has(k): continue
-		if built >= (99 if force else 1):
+		var from_cache: bool = _chunk_cache.has(k)
+		if not from_cache and built >= (99 if force else 1):
 			ec_done = false; break
-		_build_chunk(x, y); built += 1
+		_build_chunk(x, y)
+		if not from_cache: built += 1
 	for k in g_chunks.keys().duplicate():
 		var ch: Dictionary = g_chunks[k]
 		if absi(ch["cx"] - cx) > CHUNK_R + 1 or absi(ch["cy"] - cy) > CHUNK_R + 1:
-			ch["node"].queue_free()
+			ch["node"].visible = false
+			_chunk_cache[k] = ch
 			g_chunks.erase(k)
+	# Só destrói chunks em cache se exceder 49 quarteirões guardados
+	while _chunk_cache.size() > 49:
+		var far_k: int = -1; var far_d: int = -1
+		for k in _chunk_cache.keys():
+			var ch: Dictionary = _chunk_cache[k]
+			var d: int = absi(int(ch["cx"]) - cx) + absi(int(ch["cy"]) - cy)
+			if d > far_d: far_d = d; far_k = int(k)
+		if far_k == -1: break
+		_chunk_cache[far_k]["node"].queue_free()
+		_chunk_cache.erase(far_k)
 
 func ground_pump() -> void:
 	var gd: Variant = GState.ground_draw
 	var done: Variant = gd.poll_chunk_bake()
 	if done != null:
 		var ch: Variant = g_chunks.get(done["k"], null)
+		if ch == null: ch = _chunk_cache.get(done["k"], null)
 		if ch != null and ch["lod"] < done["lod"]:
 			ch["gmat"].set_shader_parameter("albedo_tex", done["tex"])
 			ch["lod"] = done["lod"]
@@ -352,7 +383,7 @@ func ground_pump() -> void:
 	var CHP: float = GMath.CHP
 	var px: float = CAM["fx"] / CHP - 0.5 + cos(CAM["yaw"]) * 0.6
 	var py: float = CAM["fz"] / CHP - 0.5 + sin(CAM["yaw"]) * 0.6
-	var hi_res: float = GMath.CRES if OS.has_feature("mobile") else 1.25
+	var hi_res: float = GMath.CRES if OS.has_feature("mobile") else 1.0
 	var best: Variant = null; var bs: float = 1e9; var bl: int = 0
 	for k in g_chunks.keys():
 		var ch: Dictionary = g_chunks[k]
@@ -362,6 +393,12 @@ func ground_pump() -> void:
 		if ch["lod"] == 0: lod = 1; sc = d
 		elif hi_res > GMath.CRES and d < 1.25: lod = 2; sc = d + 1.5
 		else: continue
+		# Verifica cache de textura antes de agendar novo bake GPU
+		var ctex: Variant = gd.get_cached_tex(int(k), lod)
+		if ctex != null:
+			ch["gmat"].set_shader_parameter("albedo_tex", ctex["tex"])
+			ch["lod"] = int(ctex["lod"])
+			continue
 		if sc < bs: bs = sc; best = ch; bl = lod
 	if best != null:
 		var key: int = best["cx"] * 1000 + best["cy"]
@@ -597,12 +634,45 @@ func _sync_lights() -> void:
 		m.material_override = tl_mats.get(st, tl_mats["red"])
 		m.position.y = wrld.ground_h(o["x"], o["y"]) + (44.0 if st == "green" else (48.0 if st == "yellow" else 52.0))
 
+func _build_vending_machines() -> void:
+	var wrld: Variant = GState.world
+	var mb: Variant = GState.mesh_builder
+	var vlist: Array = GState.G["vending"]
+	vlist.clear()
+	var spots: Array = ["safe", "hosp", "pol", "arsenal", "bene", "iracema", "bank", "posto", "dudu", "escola"]
+	for k in spots:
+		if not wrld.PLACES.has(k): continue
+		var P: Dictionary = wrld.PLACES[k]
+		var sp: Dictionary = wrld.spawn_spot(P)
+		var a: float = float(sp["a"])
+		# Posiciona ao lado da entrada para não bloquear portas nem carros
+		var vx: float = float(sp["x"]) + cos(a + PI * 0.5) * 20.0
+		var vy: float = float(sp["y"]) + sin(a + PI * 0.5) * 20.0
+		var push: Vector2 = GState.collision.circle_push(vx, vy, 9.0)
+		vx += push.x; vy += push.y
+		if wrld.solid_at(vx, vy):
+			vx = float(sp["x"]) - cos(a + PI * 0.5) * 18.0
+			vy = float(sp["y"]) - sin(a + PI * 0.5) * 18.0
+		var gy: float = wrld.ground_h(vx, vy)
+		var node: Node3D = mb.make_vending_node()
+		node.position = Vector3(vx, gy, vy)
+		node.rotation.y = -a + PI * 0.5
+		add_child(node)
+		vlist.append({"kind": "vending", "x": vx, "y": vy, "name": "Máquina de Lanches (" + str(P.get("label", k)) + ")", "node": node})
+
+func car_hl_on(c: Dictionary, n_k: float) -> bool:
+	if c["dead"] or c["driver"] == null: return false
+	var m: int = int(c.get("hlMode", -1))
+	if m == 1: return true
+	if m == 0: return false
+	return n_k > 0.18
+
 func _init_night_lights() -> void:
 	for i in range(3):
 		var p := OmniLight3D.new(); p.light_color = Color("#ffd4a0"); p.omni_range = 180.0; p.omni_attenuation = 2.0
 		p.shadow_enabled = false; p.visible = false; add_child(p); lamp_pl.append(p)
-	hl_spot = SpotLight3D.new(); hl_spot.light_color = Color("#fff1c4"); hl_spot.spot_range = 300.0
-	hl_spot.spot_angle = 40.0; hl_spot.spot_attenuation = 2.0; hl_spot.shadow_enabled = false; hl_spot.visible = false
+	hl_spot = SpotLight3D.new(); hl_spot.light_color = Color("#fff3cf"); hl_spot.spot_range = 240.0
+	hl_spot.spot_angle = 26.0; hl_spot.spot_attenuation = 1.6; hl_spot.shadow_enabled = false; hl_spot.visible = false
 	add_child(hl_spot)
 	if lamps.is_empty(): return
 	var sph := SphereMesh.new(); sph.radius = 3.2; sph.height = 6.4; sph.radial_segments = 8; sph.rings = 6
@@ -619,33 +689,35 @@ func _init_night_lights() -> void:
 
 func _sync_night_lights() -> void:
 	var n: float = GState.night_k(); var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
+	var wrld: Variant = GState.world
 	if lamp_glow_mm != null: lamp_glow_mm.visible = n > 0.1
 	if n < 0.08:
 		for p in lamp_pl: p.visible = false
-		hl_spot.visible = false; return
-	var best: Array = [-1, -1, -1]; var bd: Array = [1e15, 1e15, 1e15]
-	for i in range(lamps.size()):
-		var l: Dictionary = lamps[i]; var d: float = GMath.dist2(l["x"], l["y"], fx, fz)
-		if d > 560.0 * 560.0: continue
-		if d < bd[2]:
-			var k: int = 2
-			while k > 0 and d < bd[k - 1]:
-				bd[k] = bd[k - 1]; best[k] = best[k - 1]; k -= 1
-			bd[k] = d; best[k] = i
-	var wrld: Variant = GState.world
-	for i in range(3):
-		var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
-		if j < 0: p.visible = false; continue
-		var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.55 + 0.4 * n) * 8.0
-		p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
+	else:
+		var best: Array = [-1, -1, -1]; var bd: Array = [1e15, 1e15, 1e15]
+		for i in range(lamps.size()):
+			var l: Dictionary = lamps[i]; var d: float = GMath.dist2(l["x"], l["y"], fx, fz)
+			if d > 560.0 * 560.0: continue
+			if d < bd[2]:
+				var k: int = 2
+				while k > 0 and d < bd[k - 1]:
+					bd[k] = bd[k - 1]; best[k] = best[k - 1]; k -= 1
+				bd[k] = d; best[k] = i
+		for i in range(3):
+			var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
+			if j < 0: p.visible = false; continue
+			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.55 + 0.4 * n) * 8.0
+			p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
+	# Farol dianteiro do protagonista posicionado À FRENTE do para-choque (não dentro do carro)
 	var c: Variant = GState.G["player"]["car"]
-	if c != null and not c["dead"] and n > 0.12:
+	if c != null and car_hl_on(c, n):
 		var ca: float = cos(c["a"]); var sa: float = sin(c["a"])
-		var y: float = (float(c["zc"]) if c.get("zc", null) != null else wrld.surf_h(c["x"], c["y"])) + 7.0
-		var ln: float = c["spec"]["len"]
-		hl_spot.visible = true; hl_spot.light_energy = (0.85 + 0.45 * n) * 10.0
-		hl_spot.position = Vector3(c["x"] + ca * ln * 0.38, y, c["y"] + sa * ln * 0.38)
-		hl_spot.look_at(Vector3(c["x"] + ca * 180.0, y - 6.0, c["y"] + sa * 180.0), Vector3.UP)
+		var y: float = (float(c["zc"]) if c.get("zc", null) != null else wrld.surf_h(c["x"], c["y"])) + 5.5
+		var ln: float = float(c["spec"]["len"])
+		hl_spot.visible = true
+		hl_spot.light_energy = 4.2 + 3.8 * n
+		hl_spot.position = Vector3(c["x"] + ca * (ln * 0.55), y, c["y"] + sa * (ln * 0.55))
+		hl_spot.look_at(Vector3(c["x"] + ca * (ln * 0.55 + 160.0), y - 10.0, c["y"] + sa * (ln * 0.55 + 160.0)), Vector3.UP)
 	else:
 		hl_spot.visible = false
 
@@ -654,17 +726,25 @@ func _init_trees_3d() -> void:
 	var tex: ImageTexture = GData.get_tex("bbArvore", true)
 	if tex == null: return
 	var wrld: Variant = GState.world
-	tr3_list.clear(); tr3_xforms.clear()
+	tr3_list.clear(); tr3_xforms.clear(); tr3_grid.clear()
 	for o in wrld.decor:
 		if o["type"] == "tree": tr3_list.append(o)
 	if tr3_list.is_empty(): return
 	trees_3d_on = true
 	var meta: Dictionary = GData.BB_ARVORE_META
+	# Pré-indexa árvores em grid espacial 600x600 já no layout de 12 floats do MultiMesh.buffer
 	for o in tr3_list:
-		var r: float = GMath.hash2(int(round(o["x"])), int(round(o["y"])))
-		var ln: float = o["s"] * 2.6 * (0.85 + r * 0.3)
+		var ox: float = float(o["x"]); var oz: float = float(o["y"])
+		var r: float = GMath.hash2(int(round(ox)), int(round(oz)))
+		var ln: float = float(o["s"]) * 2.6 * (0.85 + r * 0.3)
 		var b := Basis(Vector3.UP, r * TAU).scaled(Vector3.ONE * ln)
-		tr3_xforms.append(Transform3D(b, Vector3(o["x"], wrld.ground_h(o["x"], o["y"]) - 0.6, o["y"])))
+		var oy: float = wrld.ground_h(ox, oz) - 0.6
+		var cell_k: int = int(floor(ox / 600.0)) * 10000 + int(floor(oz / 600.0))
+		var cell: PackedFloat32Array = tr3_grid.get(cell_k, PackedFloat32Array())
+		cell.append(b.x.x); cell.append(b.y.x); cell.append(b.z.x); cell.append(ox)
+		cell.append(b.x.y); cell.append(b.y.y); cell.append(b.z.y); cell.append(oy)
+		cell.append(b.x.z); cell.append(b.y.z); cell.append(b.z.z); cell.append(oz)
+		tr3_grid[cell_k] = cell
 
 	var P := PackedVector3Array(); var U := PackedVector2Array(); var N := PackedVector3Array(); var I := PackedInt32Array()
 	var hf: float = 0.5; var y0: float = meta["y0"]; var y1: float = meta["y1"]
@@ -686,10 +766,12 @@ func _init_trees_3d() -> void:
 	var mat := ShaderMaterial.new(); mat.shader = load("res://shaders/tree.gdshader"); mat.set_shader_parameter("albedo_tex", tex)
 
 	var mm_n := MultiMesh.new(); mm_n.transform_format = MultiMesh.TRANSFORM_3D; mm_n.mesh = mesh; mm_n.instance_count = 400; mm_n.visible_instance_count = 0
+	_tr3_buf_n.resize(400 * 12)
 	tr3_near = MultiMeshInstance3D.new(); tr3_near.multimesh = mm_n; tr3_near.material_override = mat
 	tr3_near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; tr3_near.extra_cull_margin = 16384.0; add_child(tr3_near)
 
-	var mm_f := MultiMesh.new(); mm_f.transform_format = MultiMesh.TRANSFORM_3D; mm_f.mesh = mesh; mm_f.instance_count = 7000; mm_f.visible_instance_count = 0
+	var mm_f := MultiMesh.new(); mm_f.transform_format = MultiMesh.TRANSFORM_3D; mm_f.mesh = mesh; mm_f.instance_count = 5000; mm_f.visible_instance_count = 0
+	_tr3_buf_f.resize(5000 * 12)
 	tr3_far = MultiMeshInstance3D.new(); tr3_far.multimesh = mm_f; tr3_far.material_override = mat
 	tr3_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tr3_far.extra_cull_margin = 16384.0; add_child(tr3_far)
 
@@ -697,21 +779,37 @@ func _update_trees_3d(dt: float) -> void:
 	if not trees_3d_on: return
 	tr3_t += dt
 	var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
-	if tr3_t < 0.4 and sqrt((fx - tr3_fx) * (fx - tr3_fx) + (fz - tr3_fz) * (fz - tr3_fz)) < 40.0:
+	var md2: float = (fx - tr3_fx) * (fx - tr3_fx) + (fz - tr3_fz) * (fz - tr3_fz)
+	if md2 < 22.0 * 22.0:
+		return
+	if tr3_t < 0.8 and md2 < 75.0 * 75.0:
 		return
 	tr3_t = 0.0; tr3_fx = fx; tr3_fz = fz
-	var R0: float = 420.0 * 420.0; var R1: float = 1750.0 * 1750.0
+	var R0: float = 420.0 * 420.0; var R1: float = 1650.0 * 1650.0
+	var gx0: int = int(floor((fx - 1650.0) / 600.0)); var gx1: int = int(floor((fx + 1650.0) / 600.0))
+	var gz0: int = int(floor((fz - 1650.0) / 600.0)); var gz1: int = int(floor((fz + 1650.0) / 600.0))
 	var nn: int = 0; var nf: int = 0
+	var dn: int = 0; var df: int = 0
+	for gz in range(gz0, gz1 + 1):
+		for gx in range(gx0, gx1 + 1):
+			var cell: Variant = tr3_grid.get(gx * 10000 + gz, null)
+			if cell == null: continue
+			var arr: PackedFloat32Array = cell
+			var sz: int = arr.size()
+			var i: int = 0
+			while i < sz:
+				var dx: float = arr[i + 3] - fx; var dz: float = arr[i + 11] - fz
+				var d: float = dx * dx + dz * dz
+				if d < R0 and nn < 400:
+					for k in range(12): _tr3_buf_n[dn + k] = arr[i + k]
+					dn += 12; nn += 1
+				elif d < R1 and nf < 5000:
+					for k in range(12): _tr3_buf_f[df + k] = arr[i + k]
+					df += 12; nf += 1
+				i += 12
 	var mm_n: MultiMesh = tr3_near.multimesh; var mm_f: MultiMesh = tr3_far.multimesh
-	for i in range(tr3_list.size()):
-		var o: Dictionary = tr3_list[i]
-		var dx: float = o["x"] - fx; var dz: float = o["y"] - fz
-		var d: float = dx * dx + dz * dz
-		if d < R0 and nn < 400:
-			mm_n.set_instance_transform(nn, tr3_xforms[i]); nn += 1
-		elif d < R1 and nf < 7000:
-			mm_f.set_instance_transform(nf, tr3_xforms[i]); nf += 1
-	mm_n.visible_instance_count = nn; mm_f.visible_instance_count = nf
+	mm_n.buffer = _tr3_buf_n; mm_n.visible_instance_count = nn
+	mm_f.buffer = _tr3_buf_f; mm_f.visible_instance_count = nf
 
 # ---------- marcadores, overlays, tiros e partículas ----------
 func _init_markers() -> void:
@@ -730,13 +828,15 @@ func _init_overlays() -> void:
 	ov_mat.albedo_texture = atlas_tex; ov_mat.vertex_color_use_as_albedo = true; ov_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ov_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; ov_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	ov_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ov_mesh_inst = MeshInstance3D.new(); ov_mesh_inst.material_override = ov_mat; ov_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ov_mesh_inst.extra_cull_margin = 16384.0; add_child(ov_mesh_inst)
+	_ov_mesh = ArrayMesh.new()
+	ov_mesh_inst = MeshInstance3D.new(); ov_mesh_inst.mesh = _ov_mesh; ov_mesh_inst.material_override = ov_mat; ov_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ov_mesh_inst.extra_cull_margin = 16384.0; ov_mesh_inst.visible = false; add_child(ov_mesh_inst)
 
 	var l_mat := StandardMaterial3D.new()
 	l_mat.albedo_texture = atlas_tex; l_mat.vertex_color_use_as_albedo = true; l_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	l_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; l_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	l_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; l_mat.disable_fog = true; l_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	light_mesh_inst = MeshInstance3D.new(); light_mesh_inst.material_override = l_mat; light_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; light_mesh_inst.extra_cull_margin = 16384.0; add_child(light_mesh_inst)
+	_light_mesh = ArrayMesh.new()
+	light_mesh_inst = MeshInstance3D.new(); light_mesh_inst.mesh = _light_mesh; light_mesh_inst.material_override = l_mat; light_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; light_mesh_inst.extra_cull_margin = 16384.0; light_mesh_inst.visible = false; add_child(light_mesh_inst)
 
 func _init_bullets_and_particles() -> void:
 	bullet_imm = ImmediateMesh.new()
@@ -767,27 +867,147 @@ func proj(x: float, h: float, y: float) -> Dictionary:
 	var sp: Vector2 = camera.unproject_position(wp)
 	return {"x": sp.x, "y": sp.y, "ok": true}
 
+func cam_mode_label() -> String:
+	const LBLS: Array = ["Terceira Pessoa", "Distante", "Próxima / Capô", "Aérea (Clássica)"]
+	return LBLS[clampi(int(CAM.get("mode", 0)), 0, LBLS.size() - 1)]
+
+func cycle_cam_mode() -> void:
+	CAM["mode"] = (int(CAM.get("mode", 0)) + 1) % 4
+	GState.audio.sfx("click", 0.0, 0.0, 0.5)
+	if GState.ui != null:
+		GState.ui.toast("Câmera: " + cam_mode_label() + "  (V alterna · C foca NPC/objeto)", 2.2)
+
+func _focus_label(ent: Dictionary) -> String:
+	var k: String = str(ent.get("kind", ""))
+	if k == "ped":
+		if ent.get("name", null) != null and not str(ent["name"]).is_empty():
+			return str(ent["name"])
+		match str(ent.get("pk", "")):
+			"cop": return "Policial"
+			"gang": return "Bandido"
+			_: return "Morador de Mirador"
+	elif k == "car":
+		if ent.get("name", null) != null and not str(ent["name"]).is_empty():
+			return str(ent["name"])
+		return str(ent["spec"]["name"])
+	elif k == "vending":
+		return str(ent.get("name", "Máquina de Lanches"))
+	elif ent.has("type"):
+		match str(ent["type"]):
+			"shell": return "Pequi Dourado"
+			"tape": return "Fita do Seu Raimundo"
+			"health": return "Kit Médico"
+			"armor": return "Colete"
+			"weapon": return "Arma"
+			_: return "Objeto"
+	return "Alvo"
+
+func _focus_valid(ent: Variant) -> bool:
+	if not (ent is Dictionary): return false
+	var G: Dictionary = GState.G
+	var pl: Variant = G["player"]
+	if pl == null: return false
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	if GMath.dist2(float(ent["x"]), float(ent["y"]), float(f["x"]), float(f["y"])) > 450.0 * 450.0:
+		return false
+	var k: String = str(ent.get("kind", ""))
+	if k == "ped":
+		return bool(ent.get("alive", false)) and ent != pl and G["peds"].has(ent)
+	elif k == "car":
+		return not bool(ent.get("dead", false)) and ent != pl["car"] and G["cars"].has(ent)
+	elif k == "vending":
+		return true
+	return float(ent.get("cd", 0.0)) <= 0.0 and G["pickups"].has(ent)
+
+func toggle_cam_focus(cycle_next: bool = false) -> void:
+	var G: Dictionary = GState.G
+	var pl: Variant = G["player"]
+	if pl == null: return
+	if not cycle_next and CAM.get("focus", null) != null:
+		CAM["focus"] = null
+		CAM["focusName"] = ""
+		GState.audio.sfx("click", 0.0, 0.0, 0.45)
+		if GState.ui != null: GState.ui.toast("Foco da câmera: livre", 1.5)
+		return
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
+	var cands: Array = []
+	var add_c: Callable = func(ent: Dictionary, prio: float) -> void:
+		var dx: float = float(ent["x"]) - float(f["x"]); var dy: float = float(ent["y"]) - float(f["y"])
+		var d: float = sqrt(dx * dx + dy * dy)
+		if d < 10.0 or d > 340.0: return
+		var dot: float = (dx * cy + dy * sy) / d
+		if not cycle_next and dot < -0.25: return
+		cands.append([d - dot * 95.0 - prio, ent])
+	for p in G["peds"]:
+		if not p["alive"] or p == pl or p["car"] != null: continue
+		var pr: float = 70.0 if (p["boss"] or p["name"] != null or p["hostile"]) else 35.0
+		add_c.call(p, pr)
+	for vm in G.get("vending", []):
+		add_c.call(vm, 45.0)
+	for c in G["cars"]:
+		if c["dead"] or c == pl["car"]: continue
+		add_c.call(c, 20.0)
+	for k in G["pickups"]:
+		if float(k["cd"]) > 0.0: continue
+		add_c.call(k, 30.0)
+	if cands.is_empty():
+		CAM["focus"] = null; CAM["focusName"] = ""
+		if GState.ui != null: GState.ui.toast("Nenhum NPC ou objeto próximo para focar", 1.6)
+		return
+	cands.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	var pick_idx: int = 0
+	if cycle_next and CAM.get("focus", null) != null:
+		for i in range(cands.size()):
+			if cands[i][1] == CAM["focus"]:
+				pick_idx = (i + 1) % cands.size(); break
+	var target: Dictionary = cands[pick_idx][1]
+	CAM["focus"] = target
+	CAM["focusName"] = _focus_label(target)
+	GState.audio.sfx("click", 0.0, 0.0, 0.55)
+	if GState.ui != null:
+		GState.ui.toast("Foco: " + str(CAM["focusName"]) + "  (Tab troca · C solta)", 2.0)
+
 func update_camera_3(dt: float) -> void:
 	var G: Dictionary = GState.G
 	var pl: Dictionary = G["player"]
 	var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	CAM["lookT"] -= dt
+	if CAM.get("focus", null) != null and not _focus_valid(CAM["focus"]):
+		CAM["focus"] = null; CAM["focusName"] = ""
+	var foc: Variant = CAM.get("focus", null)
+	var cmode: int = int(CAM.get("mode", 0))
+
 	var vp_sz: Vector2 = get_viewport().get_visible_rect().size
 	var aspect: float = vp_sz.x / maxf(vp_sz.y, 1.0)
 	var base_f: float = 70.0 if aspect < 1.0 else 54.0
 	var dist_v: float; var height: float; var look: float; var fov: float
 	if pl["car"] != null:
 		var c: Dictionary = pl["car"]; var sp: float = c["speed"]
-		if CAM["lookT"] <= 0.0:
+		if CAM["lookT"] <= 0.0 and foc == null:
 			CAM["yaw"] += GMath.ang_diff(c["a"], CAM["yaw"]) * (1.0 - exp(-dt * 3.2))
 		dist_v = 88.0 + minf(40.0, sp * 0.06)
 		height = 34.0 + minf(10.0, sp * 0.015)
 		look = 14.0
 		fov = base_f + minf(14.0, sp * 0.022)
-		CAM["pitch"] += (0.24 - CAM["pitch"]) * (1.0 - exp(-dt * (0.0 if CAM["lookT"] > 0.0 else 1.5)))
+		if cmode != 3 and foc == null:
+			CAM["pitch"] += (0.24 - CAM["pitch"]) * (1.0 - exp(-dt * (0.0 if CAM["lookT"] > 0.0 else 1.5)))
 	else:
 		dist_v = 56.0; height = 24.0; look = 15.0
 		fov = base_f * (0.6 if (pl["weapon"] == "sniper" and float(pl.get("aimT", -9.0)) > -1.2) else 1.0)
+
+	# Modos de câmera (V): 0 Padrão, 1 Distante, 2 Próxima/Capô, 3 Aérea
+	var pitch_use: float = float(CAM["pitch"])
+	if cmode == 1:
+		dist_v *= 1.45; height *= 1.35; fov += 6.0
+	elif cmode == 2:
+		if pl["car"] != null:
+			dist_v = 20.0; height = 13.0; look = 65.0; pitch_use = minf(pitch_use, 0.14)
+		else:
+			dist_v = 34.0; height = 16.0; look = 22.0
+	elif cmode == 3:
+		dist_v = 140.0; height = 165.0; look = 0.0; pitch_use = 0.92
+
 	if aspect < 1.0:
 		dist_v *= 1.45; height *= 1.5
 	var zm: float = float(CAM.get("zoom", 1.0))
@@ -796,13 +1016,17 @@ func update_camera_3(dt: float) -> void:
 
 	var wrld: Variant = GState.world
 	var fx: float = f["x"]; var fz: float = f["y"]
+	if foc != null:
+		var ang_f: float = atan2(float(foc["y"]) - fz, float(foc["x"]) - fx)
+		CAM["yaw"] += GMath.ang_diff(ang_f, CAM["yaw"]) * (1.0 - exp(-dt * 6.5))
+		CAM["lookT"] = 0.5
 	var base_h: float = wrld.surf_h(fx, fz)
 	if pl["car"] != null and pl["car"].get("zc", null) != null:
 		base_h = maxf(base_h, pl["car"]["zc"] - GState.physics.phys_of(pl["car"])["hh"])
 	var fy: float = (12.0 if pl["car"] != null else 16.0) + base_h
 	var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
-	var hd: float = dist_v * cos(CAM["pitch"]) * 1.05
-	var vd: float = height * 0.3 + dist_v * sin(CAM["pitch"]) * 1.25
+	var hd: float = dist_v * cos(pitch_use) * 1.05
+	var vd: float = height * 0.3 + dist_v * sin(pitch_use) * 1.25
 	var dd: float = hd
 	var t_s: float = 10.0
 	while t_s <= hd:
@@ -820,7 +1044,12 @@ func update_camera_3(dt: float) -> void:
 	CAM["fx"] = fx; CAM["fz"] = fz
 	var sh: float = G["cam"]["shake"] * 0.6
 	camera.position = Vector3(CAM["px"] + (randf() - 0.5) * sh, CAM["py"] + (randf() - 0.5) * sh, CAM["pz"] + (randf() - 0.5) * sh)
-	camera.look_at(Vector3(fx + cy * look, fy + 2.0, fz + sy * look), Vector3.UP)
+	var look_pt := Vector3(fx + cy * look, fy + 2.0, fz + sy * look)
+	if foc != null:
+		var foc_y: float = wrld.surf_h(float(foc["x"]), float(foc["y"])) + 12.0
+		var foc_v := Vector3(float(foc["x"]), foc_y, float(foc["y"]))
+		look_pt = Vector3(fx, fy + 2.0, fz).lerp(foc_v, 0.62)
+	camera.look_at(look_pt, Vector3.UP)
 	if absf(camera.fov - CAM["fov"]) > 0.1:
 		camera.fov = CAM["fov"]
 	G["cam"]["x"] = fx; G["cam"]["y"] = fz
@@ -851,10 +1080,8 @@ func update_env(dt: float) -> void:
 	if Q["shadows"]: sun.shadow_enabled = n < 0.85
 	ocean_mat.albedo_color = Color(lerpf(0.54, 0.12, n), lerpf(0.6, 0.14, n), lerpf(0.29, 0.1, n))
 	bld_mat.set_shader_parameter("emissive_strength", n * 0.72)
-	env.fog_depth_begin = lerpf(700.0, 620.0, n)
-	env.fog_depth_end = lerpf(1750.0, 1680.0, n)
-	env.glow_intensity = lerpf(0.48, 0.78, n)
-	env.glow_hdr_threshold = lerpf(0.78, 0.48, n)
+	env.glow_intensity = lerpf(0.32, 0.65, n)
+	env.glow_hdr_threshold = lerpf(1.18, 0.68, n)
 	vignette_mat.set_shader_parameter("darkness", lerpf(0.3, 0.22, n))
 	vignette_mat.set_shader_parameter("offset", lerpf(0.4, 0.36, n))
 
@@ -904,7 +1131,7 @@ func _sync_entities(dt: float) -> void:
 			lb[1].material_override = (mb.lb_blue if not siren_on else mb.lb_off) if c["siren"] else mb.lb_off
 			if md["lbHide"]:
 				lb[0].visible = c["siren"] and siren_on; lb[1].visible = c["siren"] and not siren_on
-		var hl_on: bool = n_k > 0.18 and not c["dead"] and c["driver"] != null
+		var hl_on: bool = car_hl_on(c, n_k)
 		for h in md["hl"]: h.visible = hl_on
 		for tl in md["tl"]: tl.visible = hl_on
 
@@ -981,47 +1208,60 @@ func _sync_entities(dt: float) -> void:
 	elif _heli_node != null:
 		_heli_node["root"].queue_free(); _heli_node = null
 
-func _sync_markers() -> void:
+func _sync_markers(dt: float = 0.016) -> void:
+	_marker_t += dt
 	var tg: Variant = GState.missions.current_target()
-	var list: Array = GState.missions.active_markers()
-	list.append_array(GState.missions.service_markers())
-	list.sort_custom(func(a, b):
-		var sa: float = -1e12 if a == tg else GMath.dist2(a["x"], a["y"], CAM["px"], CAM["pz"])
-		var sb: float = -1e12 if b == tg else GMath.dist2(b["x"], b["y"], CAM["px"], CAM["pz"])
-		return sa < sb
-	)
-	var t: float = GState.G["clock"]; var wrld: Variant = GState.world
+	if _marker_t >= 0.15:
+		_marker_t = 0.0
+		var list: Array = GState.missions.active_markers()
+		list.append_array(GState.missions.service_markers())
+		list.sort_custom(func(a, b):
+			var sa: float = -1e12 if a == tg else GMath.dist2(a["x"], a["y"], CAM["px"], CAM["pz"])
+			var sb: float = -1e12 if b == tg else GMath.dist2(b["x"], b["y"], CAM["px"], CAM["pz"])
+			return sa < sb
+		)
+		_marker_cache.clear()
+		var wrld: Variant = GState.world
+		var lim: int = mini(markers.size(), list.size())
+		for i in range(lim):
+			var m: Dictionary = list[i]
+			_marker_cache.append([m, Color(m["color"]), wrld.surf_h(m["x"], m["y"])])
+	var t: float = GState.G["clock"]
+	var s4: float = sin(t * 4.0); var s3: float = sin(t * 3.0) * 3.0
 	for i in range(markers.size()):
 		var o: Dictionary = markers[i]
-		if i >= list.size():
+		if i >= _marker_cache.size():
 			o["cyl"].visible = false; o["ring"].visible = false; o["lbl"].visible = false; continue
-		var m: Dictionary = list[i]
+		var mc: Array = _marker_cache[i]
+		var m: Dictionary = mc[0]; var col: Color = mc[1]; var gy: float = mc[2]
 		var r: float = float(m.get("r", 32.0))
 		var tall: float = 40.0 if m.has("key") else (130.0 if (m.get("mission", false) or m == tg) else 90.0)
 		var dc: float = GMath.dist(CAM["px"], CAM["pz"], m["x"], m["y"])
-		var gy: float = wrld.surf_h(m["x"], m["y"])
-		var col := Color(m["color"])
 		o["cyl"].visible = dc > r * 1.3
 		o["cyl"].position = Vector3(m["x"], gy + 0.5 + tall * 0.5, m["y"])
 		o["cyl"].scale = Vector3(r * 0.85, tall, r * 0.85)
-		o["cmat"].albedo_color = Color(col.r, col.g, col.b, 0.22 + 0.08 * sin(t * 4.0))
+		o["cmat"].albedo_color = Color(col.r, col.g, col.b, 0.22 + 0.08 * s4)
 		o["ring"].visible = true
 		o["ring"].position = Vector3(m["x"], gy + 1.0, m["y"])
-		var rs: float = r * (0.92 + 0.08 * sin(t * 4.0))
+		var rs: float = r * (0.92 + 0.08 * s4)
 		o["ring"].scale = Vector3(rs, 1.0, rs)
 		o["rmat"].albedo_color = Color(col.r, col.g, col.b, 0.85)
 		var ltr: String = str(m.get("letter", ""))
 		if not ltr.is_empty() and dc > 110.0:
 			o["lbl"].visible = true; o["lbl"].text = ltr; o["lbl"].modulate = col
-			o["lbl"].position = Vector3(m["x"], gy + (32.0 if m.has("key") else tall + 16.0) + sin(t * 3.0) * 3.0, m["y"])
+			o["lbl"].position = Vector3(m["x"], gy + (32.0 if m.has("key") else tall + 16.0) + s3, m["y"])
 			var ss: float = clampf(dc * 0.045, 14.0, 40.0) / 14.0
 			o["lbl"].scale = Vector3.ONE * ss
 		else:
 			o["lbl"].visible = false
 
-func _build_quad_mesh(quads: Array, y_off: float) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
-	if quads.is_empty(): return mesh
+func _fill_quad_mesh(mesh: ArrayMesh, inst: MeshInstance3D, quads: Array, y_off: float) -> void:
+	if quads.is_empty():
+		if inst.visible:
+			mesh.clear_surfaces()
+			inst.visible = false
+		return
+	mesh.clear_surfaces()
 	var wrld: Variant = GState.world
 	var P := PackedVector3Array(); var C := PackedColorArray(); var U := PackedVector2Array(); var I := PackedInt32Array()
 	var n: int = quads.size()
@@ -1035,10 +1275,17 @@ func _build_quad_mesh(quads: Array, y_off: float) -> ArrayMesh:
 		var p1x: float = cx + ax - bx; var p1z: float = cz + az - bz
 		var p2x: float = cx + ax + bx; var p2z: float = cz + az + bz
 		var p3x: float = cx - ax + bx; var p3z: float = cz - az + bz
-		P[b4] = Vector3(p0x, y_off + wrld.surf_h(p0x, p0z), p0z)
-		P[b4 + 1] = Vector3(p1x, y_off + wrld.surf_h(p1x, p1z), p1z)
-		P[b4 + 2] = Vector3(p2x, y_off + wrld.surf_h(p2x, p2z), p2z)
-		P[b4 + 3] = Vector3(p3x, y_off + wrld.surf_h(p3x, p3z), p3z)
+		if absf(ax) + absf(az) + absf(bx) + absf(bz) < 42.0:
+			var yh: float = y_off + wrld.surf_h(cx, cz)
+			P[b4] = Vector3(p0x, yh, p0z)
+			P[b4 + 1] = Vector3(p1x, yh, p1z)
+			P[b4 + 2] = Vector3(p2x, yh, p2z)
+			P[b4 + 3] = Vector3(p3x, yh, p3z)
+		else:
+			P[b4] = Vector3(p0x, y_off + wrld.surf_h(p0x, p0z), p0z)
+			P[b4 + 1] = Vector3(p1x, y_off + wrld.surf_h(p1x, p1z), p1z)
+			P[b4 + 2] = Vector3(p2x, y_off + wrld.surf_h(p2x, p2z), p2z)
+			P[b4 + 3] = Vector3(p3x, y_off + wrld.surf_h(p3x, p3z), p3z)
 		C[b4] = col; C[b4 + 1] = col; C[b4 + 2] = col; C[b4 + 3] = col
 		if solid:
 			U[b4] = Vector2(0.56, 0.1); U[b4 + 1] = Vector2(0.95, 0.1); U[b4 + 2] = Vector2(0.95, 0.9); U[b4 + 3] = Vector2(0.56, 0.9)
@@ -1050,7 +1297,7 @@ func _build_quad_mesh(quads: Array, y_off: float) -> ArrayMesh:
 	var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_COLOR] = C; arr[Mesh.ARRAY_TEX_UV] = U; arr[Mesh.ARRAY_INDEX] = I
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	return mesh
+	inst.visible = true
 
 func _sync_overlays() -> void:
 	var G: Dictionary = GState.G; var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
@@ -1080,7 +1327,7 @@ func _sync_overlays() -> void:
 			if ov_q.size() >= 700: break
 			if p.get("_m", null) == null or not p["_m"]["root"].visible or not p["alive"]: continue
 			ov_q.append([p["x"] + 1.5, p["y"] + 1.5, 8.0, 0.0, 0.0, 8.0, Color(0, 0, 0, 0.55), false])
-	ov_mesh_inst.mesh = _build_quad_mesh(ov_q, 0.6)
+	_fill_quad_mesh(_ov_mesh, ov_mesh_inst, ov_q, 0.6)
 
 	var l_q: Array = []
 	var n: float = GState.night_k()
@@ -1105,12 +1352,22 @@ func _sync_overlays() -> void:
 			if c.get("_m", null) == null or not c["_m"]["root"].visible or c["dead"] or c["driver"] == null: continue
 			var ca: float = cos(c["a"]); var sa: float = sin(c["a"])
 			var is_pl: bool = c["driver"]["pk"] == "player"
-			var ln: float = 108.0 if is_pl else 72.0; var wid: float = 24.0 if is_pl else 16.0
-			var off: float = c["spec"]["len"] * 0.5 + (42.0 if is_pl else 32.0)
-			l_q.append([c["x"] + ca * off, c["y"] + sa * off, ca * ln, sa * ln, -sa * wid, ca * wid, beam, false])
-			l_q.append([c["x"] + ca * (off + ln * 0.15), c["y"] + sa * (off + ln * 0.15), ca * ln * 0.55, sa * ln * 0.55, -sa * wid * 1.7, ca * wid * 1.7, wash, false])
+			if car_hl_on(c, n):
+				# Feixe começa exatamente na frente do para-choque (off = len*0.5 + ln), nunca cobre o carro
+				var ln: float = 76.0 if is_pl else 56.0; var wid: float = 20.0 if is_pl else 14.0
+				var off: float = float(c["spec"]["len"]) * 0.5 + ln
+				l_q.append([c["x"] + ca * off, c["y"] + sa * off, ca * ln, sa * ln, -sa * wid, ca * wid, beam, false])
+				l_q.append([c["x"] + ca * (off + ln * 0.35), c["y"] + sa * (off + ln * 0.35), ca * ln * 0.6, sa * ln * 0.6, -sa * wid * 1.5, ca * wid * 1.5, wash, false])
 			if c["siren"]:
 				l_q.append([c["x"], c["y"], 55.0, 0.0, 0.0, 55.0, Color(0.7 * n, 0.05, 0.05, 1.0) if s_on else Color(0.05, 0.12, 0.8 * n, 1.0), false])
+	else:
+		# Permite ver o feixe do farol ligado manualmente mesmo de dia/entardecer
+		var plc: Variant = G["player"]["car"] if G["player"] != null else null
+		if plc != null and car_hl_on(plc, n) and plc.get("_m", null) != null and plc["_m"]["root"].visible:
+			var ca: float = cos(plc["a"]); var sa: float = sin(plc["a"])
+			var ln: float = 70.0; var wid: float = 18.0
+			var off: float = float(plc["spec"]["len"]) * 0.5 + ln
+			l_q.append([plc["x"] + ca * off, plc["y"] + sa * off, ca * ln, sa * ln, -sa * wid, ca * wid, Color(0.28, 0.25, 0.16, 1.0), false])
 		if G["heli"] != null and l_q.size() < 500:
 			var pl: Dictionary = G["player"]["car"] if G["player"]["car"] != null else G["player"]
 			l_q.append([lerpf(G["heli"]["x"], pl["x"], 0.85), lerpf(G["heli"]["y"], pl["y"], 0.85), 75.0, 0.0, 0.0, 75.0, Color(0.7 * n, 0.7 * n, 0.65 * n, 1.0), false])
@@ -1119,7 +1376,7 @@ func _sync_overlays() -> void:
 		if p["type"] == "flash" and p["size"] > 30.0:
 			var a: float = p["life"] / p["max"]
 			l_q.append([p["x"], p["y"], p["size"] * 2.0, 0.0, 0.0, p["size"] * 2.0, Color(a, a * 0.6, a * 0.25, 1.0), false])
-	light_mesh_inst.mesh = _build_quad_mesh(l_q, 0.8)
+	_fill_quad_mesh(_light_mesh, light_mesh_inst, l_q, 0.8)
 
 func _sync_bullets() -> void:
 	bullet_imm.clear_surfaces()
@@ -1215,7 +1472,7 @@ func render_3d(dt: float) -> void:
 	_sync_entities(dt)
 	_sync_lights()
 	_sync_night_lights()
-	_sync_markers()
+	_sync_markers(dt)
 	_sync_overlays()
 	_sync_bullets()
 	_sync_particles()

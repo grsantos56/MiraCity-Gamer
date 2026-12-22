@@ -1,6 +1,7 @@
 class_name MiradorGrass
 extends RefCounted
 ## Capim instanciado (MultiMeshInstance3D) com 4 variações em planos cruzados e vento.
+## Otimizado com blocos pré-empacotados em PackedFloat32Array e upload único via MultiMesh.buffer.
 
 var on: bool = false
 var mm_inst: MultiMeshInstance3D = null
@@ -8,17 +9,18 @@ var mm: MultiMesh = null
 var mat: ShaderMaterial = null
 var blocks: Dictionary = {}
 var B: float = 160.0
-var R: float = 380.0
-var CELL: float = 7.6
-var MAX_COUNT: int = 8000
+var R: float = 360.0
+var CELL: float = 9.0
+var MAX_COUNT: int = 4500
 var fx: float = 1e9
 var fz: float = 1e9
 var dirty: bool = true
 var g_time: float = 0.0
+var _mm_buf: PackedFloat32Array = PackedFloat32Array()
 
 func init_grass(parent: Node3D) -> void:
 	if OS.has_feature("mobile"):
-		R = 240.0; CELL = 12.0; MAX_COUNT = 1800
+		R = 230.0; CELL = 12.5; MAX_COUNT = 1600
 	var tex: ImageTexture = GData.get_tex("tufos", true)
 	if tex == null or not GData.TEXD.has("tufosMeta"):
 		return
@@ -55,6 +57,7 @@ func init_grass(parent: Node3D) -> void:
 	mm.mesh = mesh
 	mm.instance_count = MAX_COUNT
 	mm.visible_instance_count = 0
+	_mm_buf.resize(MAX_COUNT * 16)
 
 	mm_inst = MultiMeshInstance3D.new()
 	mm_inst.multimesh = mm
@@ -77,6 +80,7 @@ func _grass_block(bx: int, by: int) -> PackedFloat32Array:
 	var ch_key: int = int(floor(c / GMath.CHP)) * 1000 + int(floor(d / GMath.CHP))
 	var L: Variant = ch_idx.get(ch_key, null) if ch_idx != null else null
 	var W: Array = L["paths"] if L != null else []
+	var M: Array = GData.TEXD["tufosMeta"]
 
 	for j in range(n):
 		for i in range(n):
@@ -106,12 +110,21 @@ func _grass_block(bx: int, by: int) -> PackedFloat32Array:
 						blocked = true; break
 				if blocked: break
 			if blocked: continue
-			out.append(x)
-			out.append(wrld.ground_h(x, y) - 0.15)
-			out.append(y)
-			out.append(h2 * TAU)
-			out.append(0.75 + GMath.hash2(a, b + 15485863) * 0.7)
-			out.append(float(int(floor(GMath.hash2(a + 31, b + 57) * 4.0)) % 4))
+			# Pré-empacota diretamente os 16 floats do MultiMesh.buffer (Transform3D 3x4 + custom_data)
+			var gy: float = wrld.ground_h(x, y) - 0.15
+			var ang: float = h2 * TAU
+			var sc: float = (0.75 + GMath.hash2(a, b + 15485863) * 0.7) * 14.5
+			var vari: int = int(floor(GMath.hash2(a + 31, b + 57) * 4.0)) % 4
+			var sx: float = float(M[vari * 2][0]) * sc
+			var sy: float = float(M[vari * 2][1]) * sc
+			var sz: float = float(M[vari * 2 + 1][0]) * sc
+			var ca: float = cos(ang); var sa: float = sin(ang)
+			# Basis(UP, ang).scaled(sx, sy, sz):
+			# bx = (ca*sx, 0, -sa*sx), by = (0, sy, 0), bz = (sa*sz, 0, ca*sz)
+			out.append(ca * sx); out.append(0.0); out.append(sa * sz); out.append(x)
+			out.append(0.0); out.append(sy); out.append(0.0); out.append(gy)
+			out.append(-sa * sx); out.append(0.0); out.append(ca * sz); out.append(y)
+			out.append(float(vari)); out.append(0.0); out.append(0.0); out.append(0.0)
 	return out
 
 func update_grass(dt: float, gfx_lv: int) -> void:
@@ -123,36 +136,47 @@ func update_grass(dt: float, gfx_lv: int) -> void:
 	mat.set_shader_parameter("g_time", g_time)
 	mat.set_shader_parameter("g_focus", Vector3(CAM["fx"], 0.0, CAM["fz"]))
 	var x: float = CAM["fx"]; var z: float = CAM["fz"]
-	if not dirty and sqrt((x - fx) * (x - fx) + (z - fz) * (z - fz)) < 25.0:
+	var dx0: float = x - fx; var dz0: float = z - fz
+	if not dirty and dx0 * dx0 + dz0 * dz0 < 45.0 * 45.0:
 		return
 	var made: int = 0; var miss: bool = false
 	var list: Array = []
-	for by in range(int(floor((z - R) / B)), int(floor((z + R) / B)) + 1):
-		for bx in range(int(floor((x - R) / B)), int(floor((x + R) / B)) + 1):
+	var bx0: int = int(floor((x - R) / B)); var bx1: int = int(floor((x + R) / B))
+	var by0: int = int(floor((z - R) / B)); var by1: int = int(floor((z + R) / B))
+	for by in range(by0, by1 + 1):
+		for bx in range(bx0, bx1 + 1):
 			var k: int = bx * 100000 + by
 			var o: Variant = blocks.get(k, null)
 			if o == null:
-				if made >= 2: miss = true; continue
+				if made >= 1: miss = true; continue
 				o = _grass_block(bx, by)
-				blocks[k] = o; made += 1
-			list.append(o)
+				blocks[k] = {"d": o, "bx": bx, "by": by}
+				made += 1
+			list.append(blocks[k]["d"])
 	dirty = miss; fx = x; fz = z
-	if blocks.size() > 200: blocks.clear()
+	# Evicção suave apenas de blocos distantes (nunca zera os blocos ao redor)
+	if blocks.size() > 180:
+		var cbx: int = int(floor(x / B)); var cby: int = int(floor(z / B))
+		for k in blocks.keys().duplicate():
+			var bk: Dictionary = blocks[k]
+			if absi(int(bk["bx"]) - cbx) > 6 or absi(int(bk["by"]) - cby) > 6:
+				blocks.erase(k)
 
-	var M: Array = GData.TEXD["tufosMeta"]
-	var R2: float = (R + 25.0) * (R + 25.0)
+	var R2: float = (R + 30.0) * (R + 30.0)
 	var n: int = 0
+	var dst: int = 0
 	for o in list:
-		var sz_o: int = o.size()
+		var blk: PackedFloat32Array = o
+		var sz_o: int = blk.size()
 		var i: int = 0
 		while i < sz_o and n < MAX_COUNT:
-			var dx: float = o[i] - x; var dz: float = o[i + 2] - z
+			var dx: float = blk[i + 3] - x; var dz: float = blk[i + 11] - z
 			if dx * dx + dz * dz <= R2:
-				var v: int = int(o[i + 5])
-				var s: float = o[i + 4] * 14.5
-				var b := Basis(Vector3.UP, o[i + 3]).scaled(Vector3(M[v * 2][0] * s, M[v * 2][1] * s, M[v * 2 + 1][0] * s))
-				mm.set_instance_transform(n, Transform3D(b, Vector3(o[i], o[i + 1], o[i + 2])))
-				mm.set_instance_custom_data(n, Color(float(v), 0.0, 0.0, 0.0))
-				n += 1
-			i += 6
+				_mm_buf[dst] = blk[i]; _mm_buf[dst + 1] = blk[i + 1]; _mm_buf[dst + 2] = blk[i + 2]; _mm_buf[dst + 3] = blk[i + 3]
+				_mm_buf[dst + 4] = blk[i + 4]; _mm_buf[dst + 5] = blk[i + 5]; _mm_buf[dst + 6] = blk[i + 6]; _mm_buf[dst + 7] = blk[i + 7]
+				_mm_buf[dst + 8] = blk[i + 8]; _mm_buf[dst + 9] = blk[i + 9]; _mm_buf[dst + 10] = blk[i + 10]; _mm_buf[dst + 11] = blk[i + 11]
+				_mm_buf[dst + 12] = blk[i + 12]; _mm_buf[dst + 13] = 0.0; _mm_buf[dst + 14] = 0.0; _mm_buf[dst + 15] = 0.0
+				dst += 16; n += 1
+			i += 16
+	mm.buffer = _mm_buf
 	mm.visible_instance_count = n

@@ -62,9 +62,13 @@ var _pause_modal: Control = null
 var _pause_info: Label = null
 var _p_sound: Button = null
 var _p_gfx: Button = null
+var _p_cam: Button = null
 var _p_job: Button = null
 var _p_new: Button = null
+var _p_cfg_box: VBoxContainer = null
 var _p_extra: VBoxContainer = null
+var _p_tab_btns: Dictionary = {}
+var _p_active_tab: String = "cfg"
 
 var _end_modal: Control = null
 var _end_stats: VBoxContainer = null
@@ -392,66 +396,139 @@ func _build_shop_modal() -> void:
 	vbox.add_child(b_close)
 
 func _build_pause_modal() -> void:
-	var m: Dictionary = _make_modal_panel("Pausado")
-	_pause_modal = m["modal"]
-	var vbox: VBoxContainer = m["vbox"]
-	_pause_info = Label.new(); _pause_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; _pause_info.add_theme_font_size_override("font_size", 13); vbox.add_child(_pause_info)
+	var bg := ColorRect.new()
+	bg.color = Color(0.025, 0.018, 0.08, 0.88)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.visible = false
+	add_child(bg)
+	_pause_modal = bg
 
-	var b_res := _make_btn("Continuar", true)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(640, 520)
+	panel.add_theme_stylebox_override("panel", _style_box(Color("#190d35"), Color(1, 1, 1, 0.18), 20, 2, 20))
+	center.add_child(panel)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 10)
+	panel.add_child(root_v)
+
+	# Cabeçalho + resumo de status
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	root_v.add_child(hdr)
+	var h2 := Label.new()
+	h2.text = "PAUSADO"
+	h2.add_theme_font_size_override("font_size", 26)
+	h2.add_theme_color_override("font_color", COL_SUN)
+	hdr.add_child(h2)
+	_pause_info = Label.new()
+	_pause_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pause_info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_pause_info.add_theme_font_size_override("font_size", 12)
+	_pause_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.82))
+	hdr.add_child(_pause_info)
+
+	# Barra de ações rápidas (Continuar · Mapa · Rádio)
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	root_v.add_child(act_row)
+	var b_res := _make_btn("▶ Continuar", true, 12)
+	b_res.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_res.pressed.connect(func(): toggle_pause())
-	vbox.add_child(b_res)
+	act_row.add_child(b_res)
+	var b_map_q := _make_btn("Mapa (M)", false, 12, COL_SEA)
+	b_map_q.custom_minimum_size = Vector2(120, 44)
+	b_map_q.pressed.connect(func(): toggle_map())
+	act_row.add_child(b_map_q)
+	var b_rad_q := _make_btn("Rádio (O)", false, 12, COL_SUN)
+	b_rad_q.custom_minimum_size = Vector2(120, 44)
+	b_rad_q.pressed.connect(func(): toggle_radio())
+	act_row.add_child(b_rad_q)
 
-	var b_rad_menu := _make_btn("Rádio ao Vivo (ETS2)")
-	b_rad_menu.pressed.connect(func(): toggle_radio())
-	vbox.add_child(b_rad_menu)
+	# Abas intuitivas: Configurações · Como Jogar · Progresso · Estatísticas
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 6)
+	root_v.add_child(tab_row)
+	_p_tab_btns.clear()
+	for pair in [["cfg", "Configurações"], ["help", "Como Jogar"], ["prog", "Progresso"], ["stats", "Estatísticas"]]:
+		var key: String = pair[0]; var lbl: String = pair[1]
+		var tb := _make_btn(lbl, false, 10)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 36)
+		tb.pressed.connect(func(): _select_pause_tab(key))
+		tab_row.add_child(tb)
+		_p_tab_btns[key] = tb
 
-	_p_sound = _make_btn("Som: ligado")
+	# Card com rolagem para o conteúdo da aba ativa
+	var card := PanelContainer.new()
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_box(Color(0, 0, 0, 0.28), Color(1, 1, 1, 0.1), 14, 1, 12))
+	root_v.add_child(card)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card.add_child(scroll)
+
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 8)
+	scroll.add_child(content)
+
+	# Aba Configurações
+	_p_cfg_box = VBoxContainer.new()
+	_p_cfg_box.add_theme_constant_override("separation", 8)
+	content.add_child(_p_cfg_box)
+
+	_p_sound = _make_btn("Som: ligado", false, 12)
 	_p_sound.pressed.connect(func():
 		GState.audio.init_audio()
 		GState.audio.set_sound(not GState.audio.AU["on"])
 		_p_sound.text = "Som: " + ("ligado" if GState.audio.AU["on"] else "desligado")
 		GState.save_mgr.save_game())
-	vbox.add_child(_p_sound)
+	_p_cfg_box.add_child(_p_sound)
 
-	_p_gfx = _make_btn("Gráficos: premium (sombras)")
+	_p_gfx = _make_btn("Gráficos: premium (efeitos)", false, 12)
 	_p_gfx.pressed.connect(func():
 		var lvl: int = (GState.renderer.gfx_level() + 2) % 3
 		GState.renderer.apply_gfx_level(lvl)
 		GState.G["gfxLocked"] = true
 		_p_gfx.text = GState.renderer.gfx_label()
 		GState.save_mgr.save_gfx(lvl))
-	vbox.add_child(_p_gfx)
+	_p_cfg_box.add_child(_p_gfx)
 
-	_p_job = _make_btn("Encerrar bico")
+	_p_cam = _make_btn("Câmera (V): Terceira Pessoa", false, 12)
+	_p_cam.pressed.connect(func():
+		GState.renderer.cycle_cam_mode()
+		_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label())
+	_p_cfg_box.add_child(_p_cam)
+
+	_p_job = _make_btn("Encerrar bico atual", false, 12, Color("#ffa94d"))
 	_p_job.visible = false
 	_p_job.pressed.connect(func():
 		toggle_pause()
 		if GState.missions.M != null and GState.missions.M["def"].has("job"):
 			GState.missions.fail_mission("Você encerrou o bico"))
-	vbox.add_child(_p_job)
+	_p_cfg_box.add_child(_p_job)
 
-	var b_prog := _make_btn("Progresso")
-	b_prog.pressed.connect(func(): _show_progress())
-	vbox.add_child(b_prog)
-
-	var b_help := _make_btn("Como jogar")
-	b_help.pressed.connect(func(): _show_help())
-	vbox.add_child(b_help)
-
-	var b_stats := _make_btn("Estatísticas")
-	b_stats.pressed.connect(func(): _show_stats())
-	vbox.add_child(b_stats)
-
-	_p_new = _make_btn("Novo jogo")
+	_p_new = _make_btn("Novo jogo (apagar progresso)", false, 12, Color("#ff6b6b"))
 	_p_new.pressed.connect(func():
 		if not _new_confirm:
-			_new_confirm = true; _p_new.text = "Toque de novo para apagar o progresso"; return
+			_new_confirm = true; _p_new.text = "Clique de novo para confirmar Novo Jogo"; return
 		_new_confirm = false; close_modals(); GState.G["paused"] = false; GState.main.new_game())
-	vbox.add_child(_p_new)
+	_p_cfg_box.add_child(_p_new)
 
+	# Container compartilhado das abas Como Jogar / Progresso / Estatísticas
 	_p_extra = VBoxContainer.new()
-	_p_extra.add_theme_constant_override("separation", 4)
-	vbox.add_child(_p_extra)
+	_p_extra.add_theme_constant_override("separation", 6)
+	_p_extra.visible = false
+	content.add_child(_p_extra)
 
 func _build_ending_modal() -> void:
 	var m: Dictionary = _make_modal_panel("FIM")
@@ -686,7 +763,7 @@ func _build_title_screen() -> void:
 	btn_box.add_child(_btn_new)
 
 	var s1 := Label.new()
-	s1.text = "PC: WASD anda · mova o mouse p/ câmera (Alt libera cursor) · Clique/Espaço atira · E entra · R/O rádio · M mapa"
+	s1.text = "WASD anda · Mouse gira câmera · V modo câmera · Botão Dir./C foca · E carro/lanche · L farol · H buzina · O rádio"
 	s1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	s1.add_theme_font_size_override("font_size", 12)
@@ -858,18 +935,36 @@ func toggle_map() -> void:
 	hud.gps_t = 0.0; hud.update_gps(1.0)
 	full_map.focus_player()
 
+func _select_pause_tab(tab: String) -> void:
+	_p_active_tab = tab
+	for k in _p_tab_btns.keys():
+		var b: Button = _p_tab_btns[k]
+		var on: bool = k == tab
+		var bg: Color = COL_SUN if on else Color(1, 1, 1, 0.08)
+		var bc: Color = Color.WHITE if on else Color(1, 1, 1, 0.22)
+		b.add_theme_stylebox_override("normal", _style_box(bg, bc, 10, 2, 8))
+		b.add_theme_stylebox_override("hover", _style_box(bg.lightened(0.12), bc, 10, 2, 8))
+		b.add_theme_color_override("font_color", Color("#1a0f00") if on else Color.WHITE)
+		b.add_theme_color_override("font_hover_color", Color("#1a0f00") if on else Color.WHITE)
+	_p_cfg_box.visible = tab == "cfg"
+	_p_extra.visible = tab != "cfg"
+	if tab == "help": _show_help()
+	elif tab == "prog": _show_progress()
+	elif tab == "stats": _show_stats()
+
 func toggle_pause() -> void:
 	if GState.G["mode"] != "play": return
 	if _pause_modal.visible:
 		_pause_modal.visible = false; GState.G["paused"] = false; return
 	close_modals(); GState.G["paused"] = true; GState.input_mgr.clear_held()
 	var P: Dictionary = GState.jobs.progress_data()
-	_pause_info.text = "História: %d/%d · Secundárias: %d/%d · Progresso: %.1f%% · %s" % [P["mainD"], P["mainN"], P["sideD"], P["sideN"], P["pct"] * 100.0, GMath.fmt_money(GState.G["money"])]
+	_pause_info.text = "História %d/%d · %.1f%% · %s" % [P["mainD"], P["mainN"], P["pct"] * 100.0, GMath.fmt_money(GState.G["money"])]
 	_p_job.visible = GState.missions.M != null and GState.missions.M["def"].has("job")
 	_p_sound.text = "Som: " + ("ligado" if GState.audio.AU["on"] else "desligado")
 	_p_gfx.text = GState.renderer.gfx_label()
-	_clear_box(_p_extra)
-	_p_new.text = "Novo jogo"; _new_confirm = false
+	_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label()
+	_p_new.text = "Novo jogo (apagar progresso)"; _new_confirm = false
+	_select_pause_tab("cfg")
 	_pause_modal.visible = true
 
 func open_shop() -> void:
@@ -932,24 +1027,55 @@ func _show_progress() -> void:
 
 func _show_help() -> void:
 	_clear_box(_p_extra)
-	var rows: Array = [
-		["Andar / dirigir", "Arraste no lado esquerdo da tela. No carro: para cima acelera, para baixo freia e dá ré, para os lados vira."],
-		["Câmera", "No PC, basta mover o mouse para olhar em volta (sem clicar e arrastar) e usar a roda para zoom. Pressione Alt para liberar o cursor. No celular, arraste no lado direito."],
-		["ATIRAR / SOCAR", "Mira automática no inimigo mais próximo. Segure para continuar atirando. Dentro do carro, atira pela janela."],
-		["ENTRAR / SAIR", "Chegue perto de qualquer carro. Se tiver motorista, você o tira do carro."],
-		["CORRER / FREIO", "A pé: corrida. No carro: freio de mão para derrapar."],
-		["História", "São 5 atos. Marcadores com letra são personagens com missão: B Bené, I Iracema, L Lúcia, S Delegada, D Dudu, P Pimenta, Z Zeca/Padre."],
-		["Bicos", "Marcadores menores (T, R, V, E, Q, K, X, G) começam serviços sem fim com 100 níveis cada. Para encerrar, use a pausa ou saia do veículo por 20 segundos."],
-		["Física", "Os pneus têm limite de aderência: freie antes das curvas. Se o carro capotar, vire para os lados para balançar e desvirar."],
-		["Estrelas", "Crimes chamam a polícia. Fique fora da vista dela até as estrelas sumirem, ou pague a Pintura (P)."],
-		["Mapa", "Arraste para mover, +/− ou roda do mouse para zoom. Toque para marcar destino. M abre, C centra, Del apaga a rota."],
-		["PC", "WASD/setas andam, mova o mouse para girar a câmera (Alt mostra cursor), Clique/Espaço atira, E entra, Shift corre/freia, Q arma, R liga/troca rádio, O menu do rádio, M mapa, P pausa."],
+	var sec1 := Label.new(); sec1.text = "CONTROLES · MOUSE + TECLADO"
+	sec1.add_theme_font_size_override("font_size", 13); sec1.add_theme_color_override("font_color", COL_SEA)
+	_p_extra.add_child(sec1)
+	var binds: Array = [
+		["W A S D / Setas", "Andar a pé ou acelerar, frear/ré e esterçar veículos."],
+		["Mover Mouse", "Gira a câmera livremente em 360° (sem precisar clicar). Roda do mouse ajusta o zoom."],
+		["Shift", "A pé: correr rápido (consome a barra de fôlego). No carro: freio de mão / derrapar."],
+		["Clique Esq. / Espaço", "Atirar ou socar (mira automática no inimigo próximo; dentro do carro atira pela janela)."],
+		["E / F / Enter", "Entrar ou sair de veículos · Comprar lanche na Máquina de Comida (R$ 15 → +45 vida e fôlego)."],
+		["L", "Ligar ou desligar o farol dianteiro do carro."],
+		["H", "Buzinar (pedestres à frente abrem caminho)."],
+		["V", "Alternar modo de câmera (Terceira Pessoa · Distante · Próxima/Capô · Aérea)."],
+		["Botão Dir. / C", "Focar a câmera em um NPC ou objeto próximo (Tab troca de alvo, C/Botão Dir. solta)."],
+		["Q", "Trocar de arma equipada."],
+		["R / O", "R liga/troca a rádio · O abre a Rádio ao Vivo (Rádio Radial 87.9 FM + RadioTrucker .sii)."],
+		["M", "Abrir o mapa completo de Mirador e clicar para marcar rota GPS."],
+		["Alt", "Liberar ou recapturar o cursor do mouse para clicar nos botões da tela."],
+		["P / Esc", "Abrir ou fechar este menu de pausa."],
 	]
-	for r in rows:
+	for b in binds:
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		var key_box := PanelContainer.new()
+		key_box.custom_minimum_size = Vector2(148, 28)
+		key_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		key_box.add_theme_stylebox_override("panel", _style_box(Color(1, 0.69, 0.18, 0.16), COL_SUN, 8, 1, 6))
+		var kl := Label.new(); kl.text = b[0]; kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		kl.add_theme_font_size_override("font_size", 11); kl.add_theme_color_override("font_color", COL_SUN)
+		key_box.add_child(kl)
+		var dl := Label.new(); dl.text = b[1]; dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 12); dl.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+		hb.add_child(key_box); hb.add_child(dl)
+		_p_extra.add_child(hb)
+
+	var sec2 := Label.new(); sec2.text = "DICAS DA CIDADE"
+	sec2.add_theme_font_size_override("font_size", 13); sec2.add_theme_color_override("font_color", COL_SEA)
+	_p_extra.add_child(sec2)
+	var tips: Array = [
+		["Máquinas de Lanches (L)", "Espalhadas perto de casa, hospital, delegacia, oficinas e praças. Por R$ 15 você recupera +45 de vida e enche o fôlego."],
+		["Fôlego", "A barra verde-água abaixo da vida esgota ao correr com Shift. Se zerar, descanse um pouco ou ande devagar para recuperar."],
+		["História e Bicos", "Letras grandes no mapa são missões da história (5 atos). Letras menores são bicos com 100 níveis cada."],
+		["Polícia (Estrelas)", "Fique fora da visão das viaturas até as estrelas sumirem ou passe na Pintura (P) para limpar o nível de procurado."],
+	]
+	for r in tips:
 		var vb := VBoxContainer.new()
-		var a := Label.new(); a.text = r[0]; a.add_theme_font_size_override("font_size", 13); a.add_theme_color_override("font_color", COL_SUN)
-		var b := Label.new(); b.text = r[1]; b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; b.add_theme_font_size_override("font_size", 12); b.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-		vb.add_child(a); vb.add_child(b); _p_extra.add_child(vb)
+		var a := Label.new(); a.text = r[0]; a.add_theme_font_size_override("font_size", 12); a.add_theme_color_override("font_color", COL_SUN)
+		var d := Label.new(); d.text = r[1]; d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; d.add_theme_font_size_override("font_size", 12); d.add_theme_color_override("font_color", Color(1, 1, 1, 0.82))
+		vb.add_child(a); vb.add_child(d); _p_extra.add_child(vb)
 
 func _show_stats() -> void:
 	_clear_box(_p_extra)

@@ -217,7 +217,7 @@ func respawn() -> void:
 	if pl["car"] != null:
 		pl["car"]["driver"] = null; pl["car"]["ai"] = {"mode": "parked"}; pl["car"] = null
 	var P: Dictionary = GState.world.PLACES["pol" if busted else "hosp"]
-	pl["alive"] = true; pl["hp"] = 100.0; pl["armor"] = 0.0
+	pl["alive"] = true; pl["hp"] = 100.0; pl["armor"] = 0.0; pl["stam"] = 100.0; pl["stamTired"] = false
 	pl["enterAnim"] = null; pl["exitAnim"] = null; pl["_carPose"] = null; pl["_animY"] = 0.0; pl["_animSc"] = 1.0
 	pl["kx"] = 0.0; pl["ky"] = 0.0; pl["down"] = 0.0; pl["rag"] = false
 	pl["rgImp"] = null; pl["rdP"] = null; pl["svx"] = 0.0; pl["svy"] = 0.0; pl["vx"] = 0.0; pl["vy"] = 0.0
@@ -363,7 +363,7 @@ func _process(delta: float) -> void:
 	var G: Dictionary = GState.G
 	if G["mode"] != "play": return
 	if not G["paused"] and not GState.ui.dialog_open:
-		var n: int = 2 if dt > 1.0 / 40.0 else 1
+		var n: int = 2 if dt > 1.0 / 28.0 else 1
 		for _i in range(n):
 			_update_sim(dt / float(n))
 	elif GState.ui.dialog_open:
