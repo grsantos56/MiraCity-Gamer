@@ -5,6 +5,11 @@ extends Control
 var gps_path: Variant = null
 var wp_path: Variant = null
 var gps_t: float = 0.0
+var _gps_fx: float = 1e9
+var _gps_fy: float = 1e9
+var _gps_tg: Variant = null
+var _gps_wp: Variant = null
+var _gps_age: float = 9.0
 var _font: Font = null
 
 func _ready() -> void:
@@ -27,14 +32,25 @@ func refresh_routes() -> void:
 	if pl == null: return
 	var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	var tg: Variant = GState.missions.current_target()
+	var wp: Variant = GState.G["waypoint"]
+	_gps_fx = float(f["x"]); _gps_fy = float(f["y"])
+	_gps_tg = tg; _gps_wp = wp; _gps_age = 0.0
 	gps_path = build_route(f, tg)
-	wp_path = build_route(f, GState.G["waypoint"]) if GState.G["waypoint"] != null else null
+	wp_path = build_route(f, wp) if wp != null else null
 
 func update_gps(dt: float) -> void:
+	_gps_age += dt
 	gps_t -= dt
 	if gps_t > 0.0: return
-	gps_t = 0.8
-	refresh_routes()
+	gps_t = 0.65
+	var pl: Variant = GState.G["player"]
+	if pl == null: return
+	var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	var tg: Variant = GState.missions.current_target()
+	var wp: Variant = GState.G["waypoint"]
+	var moved2: float = GMath.dist2(float(f["x"]), float(f["y"]), _gps_fx, _gps_fy)
+	if tg != _gps_tg or wp != _gps_wp or moved2 > 45.0 * 45.0 or _gps_age > 4.0:
+		refresh_routes()
 
 func place_icons() -> Array:
 	var places: Dictionary = GState.world.PLACES
@@ -49,6 +65,8 @@ func place_icons() -> Array:
 	if GState.missions.M == null:
 		for j in GState.jobs.job_markers():
 			out.append({"x": j["x"], "y": j["y"], "letter": j["letter"], "color": j["color"], "key": j["key"], "name": GState.jobs.CAREERS[j["job"]]["name"], "small": true})
+	for vm in GState.G.get("vending", []):
+		out.append({"x": vm["x"], "y": vm["y"], "letter": "L", "color": "#ff922b", "key": "vending", "name": "Máquina de Lanches (R$ 15)", "small": true})
 	return out
 
 func _hud_text(txt: String, x: float, y: float, fsize: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
@@ -84,18 +102,27 @@ func _draw() -> void:
 
 	_draw_minimap(mx, my, R)
 
-	# Barras de vida e colete
+	# Barras de vida, colete e fôlego
 	var bw: float = R * 2.0; var bx: float = mx - R; var by: float = my + R + 10.0
 	draw_rect(Rect2(bx - 2.0, by - 2.0, bw + 4.0, 10.0), Color(0, 0, 0, 0.6))
 	var hp_col: Color = Color("#ff9090") if (pl["hp"] < 30.0 and int(G["clock"] * 4.0) % 2 == 1) else Color("#e5484d")
 	draw_rect(Rect2(bx, by, bw * clampf(pl["hp"] / 100.0, 0.0, 1.0), 6.0), hp_col)
+	var cur_y: float = by + 9.0
 	if pl["armor"] > 0.0:
-		draw_rect(Rect2(bx - 2.0, by + 9.0, bw + 4.0, 8.0), Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(bx, by + 11.0, bw * clampf(pl["armor"] / 100.0, 0.0, 1.0), 4.0), Color("#4aa3ff"))
+		draw_rect(Rect2(bx - 2.0, cur_y, bw + 4.0, 8.0), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(bx, cur_y + 2.0, bw * clampf(pl["armor"] / 100.0, 0.0, 1.0), 4.0), Color("#4aa3ff"))
+		cur_y += 9.0
+	# Barra de fôlego (stamina)
+	var stam: float = clampf(float(pl.get("stam", 100.0)) / 100.0, 0.0, 1.0)
+	var tired: bool = bool(pl.get("stamTired", false))
+	draw_rect(Rect2(bx - 2.0, cur_y, bw + 4.0, 8.0), Color(0, 0, 0, 0.6))
+	var st_col: Color = (Color("#ff922b") if int(G["clock"] * 5.0) % 2 == 1 else Color("#ffd43b")) if (tired or stam < 0.25) else Color("#38d9a9")
+	draw_rect(Rect2(bx, cur_y + 2.0, bw * stam, 4.0), st_col)
+	cur_y += 12.0
 
 	# Relógio
 	var h: int = int(floor(G["time"] / 60.0)); var mi: int = int(floor(fmod(G["time"], 60.0)))
-	_hud_text("%02d:%02d" % [h, mi], mx, by + (28.0 if pl["armor"] > 0.0 else 20.0), 13, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_hud_text("%02d:%02d" % [h, mi], mx, cur_y + 6.0, 13, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# Dinheiro, estrelas, arma, velocímetro
 	var rx: float = mx - R - 12.0
@@ -111,9 +138,26 @@ func _draw() -> void:
 	var wl: String = str(w["name"]) + ("" if w.get("melee", false) else "  " + str(int(pl["ammo"].get(pl["weapon"], 0))))
 	_hud_text(wl, rx, safe_t + 68.0, 13, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
 	if pl["car"] != null:
+		var hl_txt: String = "Farol ON" if GState.renderer.car_hl_on(pl["car"], GState.night_k()) else "Farol OFF"
 		_hud_text(str(int(round(pl["car"]["speed"] * 0.36))) + " km/h · " + str(pl["car"]["spec"]["name"]), rx, safe_t + 86.0, 12, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_RIGHT)
+		_hud_text("[L] " + hl_txt + " · [H] Buzina · [V] Câmera", rx, safe_t + 104.0, 11, Color(1, 1, 1, 0.78), HORIZONTAL_ALIGNMENT_RIGHT)
 		if pl["car"]["burn"] > 0.0 and int(G["clock"] * 5.0) % 2 == 1:
 			_hud_text("CARRO PEGANDO FOGO! SAIA!", VW * 0.5, VH * 0.25, 18, Color("#ff6b3d"), HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		var vm: Variant = GState.player_ctrl.nearest_vending(42.0)
+		if vm != null:
+			_hud_text("[E] Comprar Lanche · R$ 15 (+45 Vida e Fôlego)", VW * 0.5, VH - 96.0, 14, Color("#ffe066"), HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Indicador de foco de câmera em NPC / Objeto
+	var foc: Variant = GState.renderer.CAM.get("focus", null)
+	if foc != null:
+		var f_ent: Dictionary = pl["car"] if pl["car"] != null else pl
+		var fd: int = int(round(GMath.dist(float(f_ent["x"]), float(f_ent["y"]), float(foc["x"]), float(foc["y"])) / 10.0))
+		_hud_text("Foco: " + str(GState.renderer.CAM.get("focusName", "")) + " · " + str(fd) + "m  [Tab troca · C / Botão Dir. solta]", VW * 0.5, 22.0, 12, Color("#74c0fc"), HORIZONTAL_ALIGNMENT_CENTER)
+		var fs: Dictionary = GState.renderer.proj(float(foc["x"]), 16.0, float(foc["y"]))
+		if fs["ok"]:
+			var fc := Color("#74c0fc")
+			draw_arc(Vector2(fs["x"], fs["y"]), 16.0, 0.0, TAU, 24, fc, 2.0, true)
 
 	# Missão: timer / contador / chefe / progresso
 	var M: Variant = GState.missions.M

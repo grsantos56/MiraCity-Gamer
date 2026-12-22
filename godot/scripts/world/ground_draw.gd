@@ -15,6 +15,10 @@ var _busy_lod: int = 0
 var _busy_cx: int = 0
 var _busy_cy: int = 0
 var _wait_frames: int = 0
+var _mip_task_id: int = -1
+var _mip_img: Image = null
+var _next_bake_ms: int = 0
+var _tex_cache: Dictionary = {} # key -> {"lod": int, "tex": ImageTexture, "t": int}
 
 var _map_vp: SubViewport = null
 var _map_canvas: _MapCanvas = null
@@ -32,6 +36,11 @@ const TILE_RGB: Dictionary = {
 	7: Color8(160, 153, 142),  # TPL
 	8: Color8(84, 98, 44),     # TF
 }
+
+func _exit_tree() -> void:
+	if _mip_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_mip_task_id)
+		_mip_task_id = -1
 
 func setup() -> void:
 	for k in ["grama", "terra", "calcada", "asfalto", "paralelepipedo"]:
@@ -69,8 +78,15 @@ func make_quick_chunk_tex(cx: int, cy: int) -> ImageTexture:
 	img.set_data(N, N, false, Image.FORMAT_RGBA8, data)
 	return ImageTexture.create_from_image(img)
 
+func get_cached_tex(key: int, min_lod: int) -> Variant:
+	var entry: Variant = _tex_cache.get(key, null)
+	if entry != null and int(entry["lod"]) >= min_lod:
+		entry["t"] = Time.get_ticks_msec()
+		return entry
+	return null
+
 func is_chunk_busy() -> bool:
-	return _busy_key != -999999
+	return _busy_key != -999999 or _mip_task_id >= 0 or Time.get_ticks_msec() < _next_bake_ms
 
 func start_chunk_bake(key: int, cx: int, cy: int, lod: int, res: float, L: Variant) -> void:
 	var px_size: int = int(round(GMath.CHP * res))
@@ -84,7 +100,34 @@ func start_chunk_bake(key: int, cx: int, cy: int, lod: int, res: float, L: Varia
 	_chunk_canvas.setup_draw(cx, cy, res, L, GState.renderer.trees_3d_on if GState.renderer != null else true)
 	_chunk_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
+func _store_cache(key: int, lod: int, tex: ImageTexture) -> void:
+	_tex_cache[key] = {"lod": lod, "tex": tex, "t": Time.get_ticks_msec()}
+	if _tex_cache.size() > 64:
+		var old_k: int = -1
+		var old_t: int = 2147483647
+		for k in _tex_cache.keys():
+			var t: int = int(_tex_cache[k]["t"])
+			if t < old_t:
+				old_t = t; old_k = int(k)
+		if old_k != -1:
+			_tex_cache.erase(old_k)
+
 func poll_chunk_bake() -> Variant:
+	# 1. Finaliza geração de mipmaps feita em background no WorkerThreadPool (0 ms na thread principal)
+	if _mip_task_id >= 0:
+		if not WorkerThreadPool.is_task_completed(_mip_task_id):
+			return null
+		WorkerThreadPool.wait_for_task_completion(_mip_task_id)
+		_mip_task_id = -1
+		var img_ready: Image = _mip_img
+		_mip_img = null
+		var tex: ImageTexture = ImageTexture.create_from_image(img_ready)
+		_store_cache(_busy_key, _busy_lod, tex)
+		var res: Dictionary = {"k": _busy_key, "lod": _busy_lod, "cx": _busy_cx, "cy": _busy_cy, "tex": tex}
+		_busy_key = -999999
+		_next_bake_ms = Time.get_ticks_msec() + 130
+		return res
+
 	if _busy_key == -999999:
 		return null
 	_wait_frames -= 1
@@ -94,11 +137,9 @@ func poll_chunk_bake() -> Variant:
 	if img == null or img.is_empty():
 		_wait_frames = 1
 		return null
-	img.generate_mipmaps()
-	var tex: ImageTexture = ImageTexture.create_from_image(img)
-	var res: Dictionary = {"k": _busy_key, "lod": _busy_lod, "cx": _busy_cx, "cy": _busy_cy, "tex": tex}
-	_busy_key = -999999
-	return res
+	_mip_img = img
+	_mip_task_id = WorkerThreadPool.add_task(func(): _mip_img.generate_mipmaps())
+	return null
 
 func build_map_image_async() -> void:
 	var w: Variant = GState.world

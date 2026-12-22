@@ -557,26 +557,31 @@ func eval_mixer(S: Dictionary, dt: float) -> void:
 	if active.is_empty():
 		return
 
+	# Pré-calcula (tracks, f0, f1, frac, w) uma única vez por clip ativo em vez de repetir por cada osso
+	var prepared: Array = []
+	for item in active:
+		var a: Dictionary = item[0]; var w: float = item[1]
+		var clip: Dictionary = a["clip"]
+		var F: int = clip["F"]
+		var f_exact: float = clampf(a["time"] * 30.0, 0.0, float(F - 1))
+		var f0: int = int(floor(f_exact))
+		var f1: int = mini(F - 1, f0 + 1)
+		var frac: float = f_exact - float(f0)
+		prepared.append([clip["tracks"], f0 * 4, f1 * 4, frac, w, clip["hp"], f0 * 3, f1 * 3])
+
 	var rest_q: Array = R["restQ"]
 	var hip_pos := Vector3.ZERO
 	var hip_w: float = 0.0
 	for b_idx in range(nb):
 		var accum_q := Quaternion.IDENTITY
 		var accum_w: float = 0.0
-		for item in active:
-			var a: Dictionary = item[0]; var w: float = item[1]
-			var clip: Dictionary = a["clip"]
-			var tr: Variant = clip["tracks"].get(b_idx, null)
+		for pr in prepared:
+			var tracks: Dictionary = pr[0]
+			var tr: Variant = tracks.get(b_idx, null)
 			if tr == null: continue
-			var F: int = clip["F"]
-			var f_exact: float = clampf(a["time"] * 30.0, 0.0, float(F - 1))
-			var f0: int = int(floor(f_exact))
-			var f1: int = mini(F - 1, f0 + 1)
-			var frac: float = f_exact - float(f0)
-			var o0: int = f0 * 4; var o1: int = f1 * 4
+			var o0: int = pr[1]; var o1: int = pr[2]; var frac: float = pr[3]; var w: float = pr[4]
 			var q0 := Quaternion(tr[o0], tr[o0 + 1], tr[o0 + 2], tr[o0 + 3])
-			var q1 := Quaternion(tr[o1], tr[o1 + 1], tr[o1 + 2], tr[o1 + 3])
-			var qs: Quaternion = q0.slerp(q1, frac) if f0 != f1 else q0
+			var qs: Quaternion = q0.slerp(Quaternion(tr[o1], tr[o1 + 1], tr[o1 + 2], tr[o1 + 3]), frac) if o0 != o1 else q0
 			if accum_w <= 0.0:
 				accum_q = qs; accum_w = w
 			else:
@@ -586,18 +591,12 @@ func eval_mixer(S: Dictionary, dt: float) -> void:
 			skel.set_bone_pose_rotation(b_idx, accum_q.normalized())
 		elif b_idx < nb - 4:
 			skel.set_bone_pose_rotation(b_idx, rest_q[b_idx])
-	for item in active:
-		var a: Dictionary = item[0]; var w: float = item[1]
-		var clip: Dictionary = a["clip"]
-		if clip["hp"] == null: continue
-		var hp_arr: PackedFloat32Array = clip["hp"]
-		var F: int = clip["F"]
-		var f_exact: float = clampf(a["time"] * 30.0, 0.0, float(F - 1))
-		var f0: int = int(floor(f_exact))
-		var f1: int = mini(F - 1, f0 + 1)
-		var frac: float = f_exact - float(f0)
-		var p0 := Vector3(hp_arr[f0 * 3], hp_arr[f0 * 3 + 1], hp_arr[f0 * 3 + 2])
-		var p1 := Vector3(hp_arr[f1 * 3], hp_arr[f1 * 3 + 1], hp_arr[f1 * 3 + 2])
+	for pr in prepared:
+		if pr[5] == null: continue
+		var hp_arr: PackedFloat32Array = pr[5]
+		var h0: int = pr[6]; var h1: int = pr[7]; var frac: float = pr[3]; var w: float = pr[4]
+		var p0 := Vector3(hp_arr[h0], hp_arr[h0 + 1], hp_arr[h0 + 2])
+		var p1 := Vector3(hp_arr[h1], hp_arr[h1 + 1], hp_arr[h1 + 2])
 		hip_pos += p0.lerp(p1, frac) * w
 		hip_w += w
 	if hip_w > 0.0:

@@ -60,10 +60,10 @@ func init_shared_mats() -> void:
 	lb_blue = StandardMaterial3D.new(); lb_blue.albedo_color = Color("#2060ff"); lb_blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lb_off = StandardMaterial3D.new(); lb_off.albedo_color = Color("#553333"); lb_off.roughness = 1.0
 
-	hl_mesh = SphereMesh.new(); hl_mesh.radius = 1.65; hl_mesh.height = 3.3; hl_mesh.radial_segments = 8; hl_mesh.rings = 6
-	tl_mesh = BoxMesh.new(); tl_mesh.size = Vector3(0.9, 1.4, 2.8)
-	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.937, 0.769, 0.9); hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; hl_mat.disable_fog = true
-	tl_mat = StandardMaterial3D.new(); tl_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.85); tl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; tl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; tl_mat.disable_fog = true
+	hl_mesh = SphereMesh.new(); hl_mesh.radius = 1.25; hl_mesh.height = 2.5; hl_mesh.radial_segments = 8; hl_mesh.rings = 6
+	tl_mesh = BoxMesh.new(); tl_mesh.size = Vector3(0.9, 1.4, 2.6)
+	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.95, 0.80, 0.95); hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; hl_mat.disable_fog = true
+	tl_mat = StandardMaterial3D.new(); tl_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.88); tl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; tl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; tl_mat.disable_fog = true
 
 # ---------- construtor de geometria (GB) ----------
 func gb_new() -> Dictionary:
@@ -722,10 +722,10 @@ func make_car_node(c: Dictionary) -> Dictionary:
 	if not c["dead"]:
 		var L: float = c["spec"]["len"]; var W: float = c["spec"]["wid"]
 		var moto: bool = bool(c["spec"].get("moto", 0))
-		var hy: float = (-mh * 0.28) if mk != null else (2.6 + (15.0 if (c["type"] == "van" or c["type"] == "blindado") else (8.5 if c["type"] == "picape" else 8.0)) * 0.58)
-		var fx: float = L * (0.51 if mk != null else 0.48)
-		var tx: float = -L * (0.51 if mk != null else 0.48)
-		var sz: float = 0.0 if moto else W * (0.28 if mk != null else 0.34)
+		var hy: float = (mh * 0.34) if mk != null else (2.6 + (15.0 if (c["type"] == "van" or c["type"] == "blindado") else (8.5 if c["type"] == "picape" else 8.0)) * 0.58)
+		var fx: float = L * (0.50 if mk != null else 0.49)
+		var tx: float = -L * (0.50 if mk != null else 0.49)
+		var sz: float = 0.0 if moto else W * (0.30 if mk != null else 0.34)
 		var add_l: Callable = func(msh: Mesh, mat: Material, x: float, y: float, z: float) -> MeshInstance3D:
 			var mi := MeshInstance3D.new(); mi.mesh = msh; mi.material_override = mat; mi.position = Vector3(x, y, z)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.visible = false; inner.add_child(mi); return mi
@@ -794,3 +794,41 @@ func make_pickup_node(k: Dictionary) -> MeshInstance3D:
 	m.mesh = gb_geo(g)
 	m.material_override = vc_mat
 	return m
+
+func make_vending_node() -> Node3D:
+	var root := Node3D.new()
+	var g: Dictionary = gb_new()
+	# Gabinete vermelho/laranja de máquina de lanches
+	gb_box(g, -6.5, 0.0, -5.0, 6.5, 22.0, 5.0, c3("#c92a2a"), {"top": c3("#a61e1e"), "bottom": true})
+	# Painel frontal cinza escuro (botões + moedeiro + gaveta de retirada)
+	gb_box(g, 2.2, 7.5, 4.7, 5.8, 17.5, 5.3, c3("#2b2d34"))
+	gb_box(g, -5.2, 1.5, 4.7, 5.2, 5.5, 5.3, c3("#18191d"))
+	# Vitrine iluminada com prateleiras de lanches coloridos
+	gb_box(g, -5.6, 7.2, 4.7, 1.6, 17.8, 5.25, c3("#e8f7ff"))
+	var snack_cols: Array = ["#ff922b", "#51cf66", "#fcc419", "#339af0", "#ff6b6b", "#cc5de8"]
+	for row in range(3):
+		var ry: float = 8.4 + float(row) * 3.1
+		gb_box(g, -5.3, ry - 0.3, 4.9, 1.3, ry, 5.35, c3("#343a40"))
+		for col_i in range(3):
+			var rx: float = -4.8 + float(col_i) * 2.0
+			var sc: Color = c3(snack_cols[(row * 3 + col_i) % snack_cols.size()])
+			gb_box(g, rx, ry + 0.1, 4.95, rx + 1.4, ry + 2.1, 5.4, sc)
+	# Topo luminoso amarelo/laranja
+	gb_box(g, -6.6, 18.4, 4.6, 6.6, 21.6, 5.4, c3("#ff922b"), {"top": c3("#ffd43b")})
+	var body := MeshInstance3D.new()
+	body.mesh = gb_geo(g)
+	body.material_override = vc_mat
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	root.add_child(body)
+
+	var lbl := Label3D.new()
+	lbl.text = "LANCHES\nR$ 15"
+	lbl.font_size = 38
+	lbl.outline_size = 10
+	lbl.outline_modulate = Color.BLACK
+	lbl.modulate = Color("#ffe066")
+	lbl.shaded = false
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.position = Vector3(0.0, 26.5, 0.0)
+	root.add_child(lbl)
+	return root

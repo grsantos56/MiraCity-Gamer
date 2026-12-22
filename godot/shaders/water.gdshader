@@ -35,7 +35,7 @@ void fragment() {
 	));
 	c += u_sun_c * pow(max(dot(reflect(-V, N), normalize(u_sun_d)), 0.0), 90.0) * 0.8;
 	float d = length(u_cam_pos - v_world);
-	c = mix(c, u_fog_c, smoothstep(u_fog_n, u_fog_f, d));
+	c = mix(c, u_fog_c, smoothstep(1400.0, 2600.0, d) * 0.35);
 	ALBEDO = pow(max(c, vec3(0.0)), vec3(2.2));
 	ALPHA = 0.9;
 }

@@ -129,6 +129,67 @@ func _door_geometry(c: Dictionary, pl: Dictionary, prefer_side: float = 0.0) -> 
 	var dy: float = sy - fx * off * side
 	return {"dx": dx, "dy": dy, "sx": sx, "sy": sy, "side": side, "moto": moto}
 
+const VENDING_COST: float = 15.0
+const VENDING_HEAL: float = 45.0
+
+func nearest_vending(max_d: float = 40.0) -> Variant:
+	var pl: Dictionary = GState.G["player"]
+	if pl["car"] != null: return null
+	var best: Variant = null; var bd: float = max_d
+	for vm in GState.G.get("vending", []):
+		var d: float = GMath.dist(pl["x"], pl["y"], float(vm["x"]), float(vm["y"]))
+		if d < bd:
+			bd = d; best = vm
+	return best
+
+func use_vending(vm: Dictionary) -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	if pl["hp"] >= 99.5 and float(pl.get("stam", 100.0)) >= 99.0:
+		GState.ui.toast("Você já está com a vida e o fôlego cheios!", 1.8)
+		return
+	if float(G["money"]) < VENDING_COST:
+		GState.ui.toast("Sem dinheiro suficiente! Lanche custa " + GMath.fmt_money(VENDING_COST), 2.2)
+		GState.audio.sfx("click", vm["x"], vm["y"], 0.8)
+		return
+	G["money"] -= VENDING_COST
+	var gained: float = minf(100.0, float(pl["hp"]) + VENDING_HEAL) - float(pl["hp"])
+	pl["hp"] = minf(100.0, float(pl["hp"]) + VENDING_HEAL)
+	pl["stam"] = 100.0
+	pl["stamTired"] = false
+	GState.audio.sfx("cash", vm["x"], vm["y"], 0.9)
+	GState.audio.sfx("pickup", vm["x"], vm["y"], 0.9)
+	GState.float_text(pl["x"], pl["y"], "+%d VIDA · -R$ %d" % [int(round(gained)), int(VENDING_COST)], "#7dffa1")
+	GState.ui.toast("Lanche comprado! +%d vida e fôlego recuperado" % int(round(gained)), 2.4)
+	GState.save_mgr.save_game()
+
+func toggle_headlights() -> void:
+	var pl: Dictionary = GState.G["player"]
+	var c: Variant = pl["car"]
+	if c == null or c["dead"]: return
+	var cur_on: bool = GState.renderer.car_hl_on(c, GState.night_k())
+	c["hlMode"] = 0 if cur_on else 1
+	GState.audio.sfx("click", c["x"], c["y"], 0.7)
+	GState.ui.toast("Farol: " + ("ligado" if int(c["hlMode"]) == 1 else "desligado"), 1.8)
+
+func honk_horn() -> void:
+	var G: Dictionary = GState.G
+	var pl: Dictionary = G["player"]
+	var c: Variant = pl["car"]
+	if c == null or c["dead"]: return
+	if float(c.get("hornT", 0.0)) > 0.0: return
+	c["hornT"] = 0.35
+	GState.audio.sfx("horn", c["x"], c["y"], 1.0)
+	var fx: float = cos(c["a"]); var fy: float = sin(c["a"])
+	for p in G["peds"]:
+		if not p["alive"] or p["car"] != null or p == pl or p["pk"] != "civ": continue
+		var dx: float = p["x"] - c["x"]; var dy: float = p["y"] - c["y"]
+		var d2: float = dx * dx + dy * dy
+		if d2 < 220.0 * 220.0 and (dx * fx + dy * fy) > 10.0:
+			var side: float = 1.0 if (-fy * dx + fx * dy) >= 0.0 else -1.0
+			p["kx"] = -fy * side * 85.0
+			p["ky"] = fx * side * 85.0
+
 func try_enter_exit() -> void:
 	var G: Dictionary = GState.G
 	var pl: Dictionary = G["player"]
@@ -141,15 +202,20 @@ func try_enter_exit() -> void:
 		return
 	if pl["car"] != null:
 		exit_car(); return
+	var vm: Variant = nearest_vending(38.0)
 	var best: Variant = null; var bd: float = 1e9
 	for c in G["cars"]:
 		if c["dead"]: continue
 		var d: float = GMath.dist(pl["x"], pl["y"], c["x"], c["y"]) - c["spec"]["len"] * 0.5
 		if d < bd: bd = d; best = c
+	if vm != null:
+		var vd: float = GMath.dist(pl["x"], pl["y"], float(vm["x"]), float(vm["y"]))
+		if best == null or vd < bd + 6.0:
+			use_vending(vm); return
 	if best != null and bd < 38.0:
 		start_enter_car(best)
 	else:
-		GState.ui.toast("Chegue mais perto de um carro", 1.4)
+		GState.ui.toast("Chegue mais perto de um carro ou máquina de comida", 1.6)
 
 func _clear_car_anim(pl: Dictionary) -> void:
 	pl["enterAnim"] = null
@@ -372,10 +438,30 @@ func update_player(dt: float) -> void:
 		else:
 			c["throttle"] = 0.0; c["steer"] = 0.0
 		c["hb"] = bool(in_d["alt"])
+		if float(c.get("hornT", 0.0)) > 0.0:
+			c["hornT"] = maxf(0.0, float(c["hornT"]) - dt)
+		pl["stam"] = minf(100.0, float(pl.get("stam", 100.0)) + 28.0 * dt)
+		if float(pl["stam"]) >= 25.0: pl["stamTired"] = false
 		if bool(in_d["fire"]): drive_by()
 		G["stats"]["dist"] += c["speed"] * dt
 	else:
-		var sp: float = (135.0 if bool(in_d["alt"]) else 100.0) * GState.FOOT_K
+		var stam: float = float(pl.get("stam", 100.0))
+		var tired: bool = bool(pl.get("stamTired", false))
+		var want_sprint: bool = bool(in_d["alt"]) and mv["m"] > 0.15
+		var sprinting: bool = want_sprint and not tired and stam > 0.0
+		if sprinting:
+			stam = maxf(0.0, stam - 24.0 * dt)
+			if stam <= 0.0:
+				tired = true
+		else:
+			var rec: float = 18.0 if mv["m"] <= 0.15 else 11.0
+			stam = minf(100.0, stam + rec * dt)
+			if tired and stam >= 25.0:
+				tired = false
+		pl["stam"] = stam
+		pl["stamTired"] = tired
+
+		var sp: float = (148.0 if sprinting else 98.0) * GState.FOOT_K
 		var CAM: Dictionary = GState.renderer.CAM
 		var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
 		var fwd: float = -mv["y"]; var side: float = mv["x"]
@@ -386,9 +472,9 @@ func update_player(dt: float) -> void:
 			pl["a"] = atan2(wy, wx)
 		elif pl["atk"] == null and pl["foe"] != null and pl["weapon"] == "fists" and GMath.dist(pl["x"], pl["y"], pl["foe"]["x"], pl["foe"]["y"]) < 45.0:
 			pl["a"] += GMath.ang_diff(atan2(pl["foe"]["y"] - pl["y"], pl["foe"]["x"] - pl["x"]), pl["a"]) * minf(1.0, dt * 8.0)
-		if mv["m"] > 0.3 and CAM["lookT"] <= 0.0 and fwd > 0.2:
+		if mv["m"] > 0.3 and CAM["lookT"] <= 0.0 and CAM.get("focus", null) == null and fwd > 0.2:
 			CAM["yaw"] += GMath.ang_diff(pl["a"], CAM["yaw"]) * dt * 1.1 * mv["m"]
-		pl["run"] = mv["m"] > 0.7 or bool(in_d["alt"])
+		pl["run"] = sprinting
 		if bool(in_d["fire"]) and pl["weapon"] == "fists" and pl["fireCd"] > 0.0 and pl["fireCd"] < 0.25:
 			pl["punchQ"] = true
 		if bool(in_d["fire"]) or (pl.get("punchQ", false) and pl["weapon"] == "fists" and pl["fireCd"] <= 0.0):
