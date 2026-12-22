@@ -1,8 +1,9 @@
 class_name MiradorFullMap
 extends Control
-## Mapa completo interativo de Mirador (porta drawFullMap, pan/zoom, waypoint e atalhos de src/game/hud.js).
+## Mapa completo interativo de Mirador com renderização vetorial nítida em qualquer zoom,
+## pontos de interesse nomeados (praças, hospital, delegacia, etc.), tooltip e rotas GPS.
 
-var MV: Dictionary = {"cx": 0.0, "cy": 0.0, "s": 0.0, "hover": null}
+var MV: Dictionary = {"cx": 0.0, "cy": 0.0, "s": 0.0, "hover": null, "hover_poi": null, "hover_pos": Vector2.ZERO}
 var _dragging: bool = false
 var _down_pos := Vector2.ZERO
 var _last_pos := Vector2.ZERO
@@ -11,8 +12,29 @@ var _touches: Dictionary = {}
 var _pinch_d: float = 0.0
 var _pinch_mid := Vector2.ZERO
 var _font: Font = null
+var _park_polys: Array = [] # [{"pts": Array, "cx": float, "cy": float, "name": String}]
+var _parks_built: bool = false
 
 signal info_changed(text: String, has_waypoint: bool)
+
+const CITY_POI_DEFS: Array = [
+	["hosp", "+", "#ff4d4f", "Hospital", true],
+	["pol", "D", "#3b82f6", "Delegacia", true],
+	["park", "P", "#40c057", "Praça Getúlio Vargas", true],
+	["safe", "C", "#4aa3ff", "Casa (Salvar)", true],
+	["prefeitura", "M", "#fab005", "Prefeitura", true],
+	["arsenal", "A", "#ff7043", "Arsenal do Pimenta", true],
+	["paint", "O", "#f06595", "Pintura Relâmpago", true],
+	["bene", "B", "#fd7e14", "Oficina do Bené", true],
+	["bank", "$", "#20c997", "Banco do Sertão", true],
+	["posto", "G", "#ffd43b", "Posto Sertanejo", false],
+	["escola", "E", "#74c0fc", "Escola Estadual", false],
+	["rodoviaria", "R", "#adb5bd", "Rodoviária", false],
+	["radio", "F", "#38d9a9", "Rádio Sertão FM", false],
+	["market", "K", "#fcc419", "Feira / Mercado", false],
+	["dudu", "T", "#ffa94d", "Ponto do Mototáxi", false],
+	["iracema", "I", "#e8590c", "Galpão Iracema", false],
+]
 
 func _ready() -> void:
 	clip_contents = true
@@ -21,6 +43,50 @@ func _ready() -> void:
 	resized.connect(func():
 		if is_visible_in_tree():
 			map_clamp(); queue_redraw())
+
+func _ensure_parks() -> void:
+	if _parks_built or GData.OSMD.is_empty(): return
+	_parks_built = true
+	_park_polys.clear()
+	var kinds: Array = ["park", "cemetery", "stadium", "pitch", "marketplace", "school", "kindergarten", "police", "townhall", "hospital", "building"]
+	var names: Array = GData.OSMD.get("names", [])
+	for a in GData.OSMD.get("areas", []):
+		if bool(a["b"]): continue
+		var kind: String = kinds[int(a["k"])]
+		if kind != "park" and kind != "stadium" and kind != "pitch": continue
+		var apts: Array = a["pts"]
+		var pts: Array = []
+		var cx: float = 0.0; var cy: float = 0.0
+		var k: int = 0
+		while k < apts.size():
+			var px: float = float(apts[k]); var py: float = float(apts[k + 1])
+			pts.append([px, py]); cx += px; cy += py
+			k += 2
+		if pts.size() < 3: continue
+		var nm: String = str(names[int(a["n"])]) if int(a["n"]) >= 0 else ("Praça" if kind == "park" else "Quadra / Campo")
+		_park_polys.append({"pts": pts, "cx": cx / float(pts.size()), "cy": cy / float(pts.size()), "name": nm, "kind": kind})
+
+func get_city_pois() -> Array:
+	_ensure_parks()
+	var out: Array = []
+	var places: Dictionary = GState.world.PLACES
+	for d in CITY_POI_DEFS:
+		var key: String = d[0]
+		if not places.has(key): continue
+		var P: Dictionary = places[key]
+		var nm: String = str(P.get("name", "")) if key == "park" and not str(P.get("name", "")).is_empty() else str(d[3])
+		out.append({"key": key, "letter": d[1], "color": d[2], "name": nm, "x": float(P["x"]), "y": float(P["y"]), "major": bool(d[4])})
+	# Adiciona outras praças/parques reais que não sejam a praça principal
+	var main_park: Variant = places.get("park", null)
+	for pk in _park_polys:
+		if pk["kind"] != "park": continue
+		if main_park != null and GMath.dist(float(pk["cx"]), float(pk["cy"]), float(main_park["x"]), float(main_park["y"])) < 120.0:
+			continue
+		out.append({"key": "extra_park", "letter": "P", "color": "#51cf66", "name": str(pk["name"]), "x": float(pk["cx"]), "y": float(pk["cy"]), "major": false})
+	# Máquinas de lanches
+	for vm in GState.G.get("vending", []):
+		out.append({"key": "vending", "letter": "L", "color": "#ff922b", "name": str(vm.get("name", "Máquina de Lanches")), "x": float(vm["x"]), "y": float(vm["y"]), "major": false})
+	return out
 
 func fmt_dist(u: float) -> String:
 	var m: float = u / 10.0
@@ -38,7 +104,7 @@ func map_s_min() -> float:
 func map_clamp() -> void:
 	var wrld: Variant = GState.world
 	var w: float = maxf(140.0, size.x); var h: float = maxf(140.0, size.y)
-	MV["s"] = clampf(float(MV["s"]), map_s_min(), 0.55)
+	MV["s"] = clampf(float(MV["s"]), map_s_min(), 0.65)
 	var mx: float = w / (2.0 * float(MV["s"])); var my: float = h / (2.0 * float(MV["s"]))
 	MV["cx"] = wrld.WW * 0.5 if mx >= wrld.WW * 0.5 else clampf(float(MV["cx"]), mx, wrld.WW - mx)
 	MV["cy"] = wrld.WH * 0.5 if my >= wrld.WH * 0.5 else clampf(float(MV["cy"]), my, wrld.WH - my)
@@ -67,7 +133,7 @@ func focus_player() -> void:
 	var pl: Dictionary = GState.G["player"]
 	var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	MV["cx"] = f["x"]; MV["cy"] = f["y"]
-	MV["s"] = minf(maxf(140.0, size.x), maxf(140.0, size.y)) / 7200.0
+	MV["s"] = minf(maxf(140.0, size.x), maxf(140.0, size.y)) / 5600.0
 	map_clamp(); queue_redraw(); update_chrome()
 
 func focus_city() -> void:
@@ -75,6 +141,20 @@ func focus_city() -> void:
 	MV["cx"] = wrld.WW * 0.5; MV["cy"] = wrld.WH * 0.5
 	MV["s"] = map_s_min()
 	map_clamp(); queue_redraw(); update_chrome()
+
+func focus_and_route(wx: float, wy: float, label: String) -> void:
+	var G: Dictionary = GState.G
+	G["waypoint"] = {"x": wx, "y": wy, "r": 34.0, "color": "#c77dff", "label": label}
+	GState.hud.refresh_routes()
+	MV["cx"] = wx; MV["cy"] = wy
+	MV["s"] = maxf(float(MV["s"]), minf(maxf(140.0, size.x), maxf(140.0, size.y)) / 4800.0)
+	map_clamp()
+	var pl: Dictionary = G["player"]; var f: Dictionary = pl["car"] if pl["car"] != null else pl
+	var rt: Variant = GState.hud.wp_path if GState.hud.wp_path != null else GState.hud.gps_path
+	var L: float = _path_len(rt) if rt != null else GMath.dist(f["x"], f["y"], wx, wy)
+	GState.ui.toast("Rota GPS → " + label + " (" + fmt_dist(L) + ")", 2.2)
+	GState.audio.sfx("click", 0.0, 0.0, 0.9)
+	update_chrome(); queue_redraw()
 
 func _path_len(p: Array) -> float:
 	var L: float = 0.0
@@ -103,19 +183,34 @@ func _hit_screen(sx: float, sy: float, x: float, y: float, r: float) -> bool:
 	var pt: Vector2 = map_p(x, y)
 	return pt.distance_to(Vector2(sx, sy)) < r
 
+func _poi_under(sx: float, sy: float) -> Variant:
+	for poi in get_city_pois():
+		if _hit_screen(sx, sy, poi["x"], poi["y"], 16.0):
+			return poi
+	for m in GState.missions.active_markers():
+		if m == GState.G["waypoint"]: continue
+		if _hit_screen(sx, sy, m["x"], m["y"], 16.0):
+			return {"name": "Missão (" + str(m.get("letter", "Objetivo")) + ")", "x": m["x"], "y": m["y"], "color": str(m["color"])}
+	return null
+
 func update_chrome() -> void:
 	var G: Dictionary = GState.G; var pl: Variant = G["player"]
 	if pl == null: return
 	var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	var hud: Variant = GState.hud
-	var txt: String = "Arraste para mover · toque para marcar destino"
-	if G["waypoint"] != null:
+	var txt: String = "Arraste para mover · roda para zoom · clique para marcar rota GPS"
+	if MV["hover_poi"] != null:
+		var hp: Dictionary = MV["hover_poi"]
+		txt = str(hp["name"]) + " · " + fmt_dist(GMath.dist(f["x"], f["y"], float(hp["x"]), float(hp["y"]))) + " · clique para ir"
+	elif G["waypoint"] != null:
 		var wp: Dictionary = G["waypoint"]
-		var st: Variant = GState.world.street_at(wp["x"], wp["y"])
-		var st_s: String = str(st) if st != null else "Destino"
+		var lbl: String = str(wp.get("label", ""))
+		if lbl.is_empty():
+			var st: Variant = GState.world.street_at(wp["x"], wp["y"])
+			lbl = str(st) if st != null else "Destino"
 		var rt: Variant = hud.wp_path if hud.wp_path != null else hud.gps_path
 		var L: float = _path_len(rt) if rt != null else GMath.dist(f["x"], f["y"], wp["x"], wp["y"])
-		txt = st_s + " · " + fmt_dist(L) + " · " + fmt_coord(wp["x"], wp["y"])
+		txt = "GPS: " + lbl + " · " + fmt_dist(L) + " · " + fmt_coord(wp["x"], wp["y"])
 	elif MV["hover"] != null:
 		var hv: Dictionary = MV["hover"]
 		var st: Variant = GState.world.street_at(hv["x"], hv["y"])
@@ -132,30 +227,22 @@ func clear_route() -> void:
 
 func place_pin(sx: float, sy: float) -> void:
 	var G: Dictionary = GState.G
-	var names: Dictionary = {"safe": "Casa (salvar)", "arsenal": "Arsenal", "paint": "Pintura", "hosp": "Hospital", "pol": "Delegacia"}
-	if G["waypoint"] != null and _hit_screen(sx, sy, G["waypoint"]["x"], G["waypoint"]["y"], 28.0):
+	if G["waypoint"] != null and _hit_screen(sx, sy, G["waypoint"]["x"], G["waypoint"]["y"], 24.0):
 		clear_route(); GState.audio.sfx("click", 0.0, 0.0, 1.0); return
-	var found: bool = false; var wx: float = 0.0; var wy: float = 0.0; var label: String = ""
-	for ic in GState.hud.place_icons():
-		if _hit_screen(sx, sy, ic["x"], ic["y"], 20.0):
-			wx = ic["x"]; wy = ic["y"]; label = str(ic.get("name", names.get(ic["key"], ""))); found = true; break
-	if not found:
-		for m in GState.missions.active_markers():
-			if m == G["waypoint"]: continue
-			if _hit_screen(sx, sy, m["x"], m["y"], 20.0):
-				wx = m["x"]; wy = m["y"]; label = ("Marcador " + str(m["letter"])) if m.has("letter") else ""; found = true; break
-	if not found:
-		var w: Dictionary = map_w(sx, sy)
-		var sn: Dictionary = _map_snap(w["x"], w["y"])
-		wx = sn["x"]; wy = sn["y"]
-	G["waypoint"] = {"x": wx, "y": wy, "r": 34.0, "color": "#c77dff"}
-	GState.hud.refresh_routes()
-	var st: Variant = label if not label.is_empty() else GState.world.street_at(wx, wy)
+	var hit: Variant = _poi_under(sx, sy)
+	if hit != null:
+		focus_and_route(float(hit["x"]), float(hit["y"]), str(hit["name"]))
+		return
+	var w: Dictionary = map_w(sx, sy)
+	var sn: Dictionary = _map_snap(w["x"], w["y"])
+	var st: Variant = GState.world.street_at(sn["x"], sn["y"])
 	var st_s: String = str(st) if st != null else "Destino"
+	G["waypoint"] = {"x": sn["x"], "y": sn["y"], "r": 34.0, "color": "#c77dff", "label": st_s}
+	GState.hud.refresh_routes()
 	var pl: Dictionary = G["player"]; var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	var rt: Variant = GState.hud.wp_path if GState.hud.wp_path != null else GState.hud.gps_path
-	var L: float = _path_len(rt) if rt != null else GMath.dist(f["x"], f["y"], wx, wy)
-	GState.ui.toast(st_s + " · " + fmt_dist(L), 1.8)
+	var L: float = _path_len(rt) if rt != null else GMath.dist(f["x"], f["y"], sn["x"], sn["y"])
+	GState.ui.toast("Rota GPS → " + st_s + " (" + fmt_dist(L) + ")", 1.8)
 	update_chrome(); queue_redraw(); GState.audio.sfx("click", 0.0, 0.0, 1.0)
 
 func handle_key(event: InputEventKey) -> bool:
@@ -184,9 +271,9 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			zoom_at(mb.position.x, mb.position.y, 1.18); accept_event()
+			zoom_at(mb.position.x, mb.position.y, 1.2); accept_event()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			zoom_at(mb.position.x, mb.position.y, 1.0 / 1.18); accept_event()
+			zoom_at(mb.position.x, mb.position.y, 1.0 / 1.2); accept_event()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_dragging = true; _down_pos = mb.position; _last_pos = mb.position; _moved = 0.0
@@ -202,8 +289,13 @@ func _gui_input(event: InputEvent) -> void:
 			_last_pos = mm.position; _moved += d.length()
 			MV["cx"] = float(MV["cx"]) - d.x / float(MV["s"])
 			MV["cy"] = float(MV["cy"]) - d.y / float(MV["s"])
-			map_clamp(); queue_redraw()
+			map_clamp()
 		MV["hover"] = map_w(mm.position.x, mm.position.y)
+		MV["hover_pos"] = mm.position
+		var prev_poi: Variant = MV["hover_poi"]
+		MV["hover_poi"] = _poi_under(mm.position.x, mm.position.y)
+		if _dragging or prev_poi != MV["hover_poi"]:
+			queue_redraw()
 		update_chrome()
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
@@ -240,7 +332,7 @@ func _gui_input(event: InputEvent) -> void:
 			MV["hover"] = map_w(sd.position.x, sd.position.y); update_chrome()
 		accept_event()
 
-func _txt(t: String, x: float, y: float, fsize: int, col: Color, align: int = HORIZONTAL_ALIGNMENT_CENTER, outline: bool = false) -> void:
+func _txt(t: String, x: float, y: float, fsize: int, col: Color, align: int = HORIZONTAL_ALIGNMENT_CENTER, outline: bool = true) -> void:
 	if _font == null or t.is_empty(): return
 	var sz: Vector2 = _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
 	var px: float = x
@@ -248,42 +340,125 @@ func _txt(t: String, x: float, y: float, fsize: int, col: Color, align: int = HO
 	elif align == HORIZONTAL_ALIGNMENT_RIGHT: px = x - sz.x
 	var py: float = y + sz.y * 0.32
 	if outline:
-		draw_string_outline(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, maxi(3, fsize / 4), Color(0, 0, 0, 0.85))
+		draw_string_outline(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, maxi(3, fsize / 4), Color(0, 0, 0, 0.88))
 	draw_string(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
+
+func _draw_pill_label(t: String, x: float, y: float, fsize: int, col: Color) -> void:
+	if _font == null or t.is_empty(): return
+	var sz: Vector2 = _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
+	var pad_x: float = 5.0; var pad_y: float = 2.0
+	var rx: float = x - sz.x * 0.5 - pad_x
+	var ry: float = y - sz.y * 0.5 - pad_y
+	draw_rect(Rect2(rx, ry, sz.x + pad_x * 2.0, sz.y + pad_y * 2.0), Color(0.06, 0.05, 0.14, 0.82))
+	draw_rect(Rect2(rx, ry, sz.x + pad_x * 2.0, sz.y + pad_y * 2.0), Color(col.r, col.g, col.b, 0.55), false, 1.0)
+	draw_string(_font, Vector2(x - sz.x * 0.5, y + sz.y * 0.3), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color.WHITE)
 
 func _draw() -> void:
 	var w: float = size.x; var h: float = size.y
 	if w < 10.0 or h < 10.0 or GState.G["player"] == null: return
+	_ensure_parks()
 	var wrld: Variant = GState.world; var G: Dictionary = GState.G
 	if float(MV["s"]) <= 0.0:
-		var pl: Dictionary = G["player"]; var f0: Dictionary = pl["car"] if pl["car"] != null else pl
-		MV["cx"] = f0["x"]; MV["cy"] = f0["y"]; MV["s"] = minf(w, h) / 7200.0; map_clamp()
+		var pl0: Dictionary = G["player"]; var f0: Dictionary = pl0["car"] if pl0["car"] != null else pl0
+		MV["cx"] = f0["x"]; MV["cy"] = f0["y"]; MV["s"] = minf(w, h) / 5600.0; map_clamp()
 
-	draw_rect(Rect2(0, 0, w, h), Color("#6a7d42"))
+	# Fundo limpo do mapa (sem pixelação)
+	draw_rect(Rect2(0, 0, w, h), Color("#6b8044"))
 	var s: float = float(MV["s"])
 	var vw: float = w / s; var vh: float = h / s
 	var x0: float = float(MV["cx"]) - vw * 0.5; var y0: float = float(MV["cy"]) - vh * 0.5
+	var x1: float = x0 + vw; var y1: float = y0 + vh
 
-	# Textura base do mapa
+	# Textura base HD (MAPK=22 com MSAA 4x + mipmaps) para vista panorâmica
 	var map_tex: Texture2D = GState.ground_draw.map_tex
-	if map_tex != null:
+	if map_tex != null and vw > 11000.0:
 		var mapk: float = float(MiradorGroundDraw.MAPK)
 		var src := Rect2(x0 / mapk, y0 / mapk, vw / mapk, vh / mapk)
 		draw_texture_rect_region(map_tex, Rect2(0, 0, w, h), src)
 
-	# Rótulo da cidade e Rio Itapecuru quando afastado
-	if s < map_s_min() * 1.8:
-		var C: Dictionary = wrld.RG["center"]
-		var cp: Vector2 = map_p(C["x"], C["y"])
-		var fs: int = maxi(14, int(w / 28.0))
-		_txt("MIRADOR", cp.x + 1.0, cp.y - 29.0, fs, Color(0, 0, 0, 0.55))
-		_txt("MIRADOR", cp.x, cp.y - 30.0, fs, Color.WHITE)
+	# Renderização VETORIAL NÍTIDA sempre ativa quando aproximado (zero pixelação!)
+	if vw <= 14000.0:
+		# Praças / parques vetoriais
+		for pk in _park_polys:
+			if float(pk["cx"]) < x0 - 600.0 or float(pk["cx"]) > x1 + 600.0 or float(pk["cy"]) < y0 - 600.0 or float(pk["cy"]) > y1 + 600.0:
+				continue
+			var poly := PackedVector2Array()
+			for pt in pk["pts"]: poly.append(map_p(pt[0], pt[1]))
+			if poly.size() >= 3 and not Geometry2D.triangulate_polygon(poly).is_empty():
+				draw_colored_polygon(poly, Color("#48a64c"))
+				var ol := poly.duplicate(); ol.append(poly[0])
+				draw_polyline(ol, Color("#2b6e30"), maxf(1.5, 10.0 * s), true)
+
+		# Rio Itapecuru vetorial nítido
 		for riv in GData.OSMD["water"]:
-			if riv["k"] == 0:
-				var m_idx: int = (riv["pts"].size() / 4) * 2
-				var rp: Vector2 = map_p(float(riv["pts"][m_idx]), float(riv["pts"][m_idx + 1]))
-				_txt("Rio Itapecuru", rp.x, rp.y - 10.0, 12, Color("#d7f0ff"))
-				break
+			var rpts: Array = riv["pts"]
+			var rpoly := PackedVector2Array()
+			var k: int = 0
+			while k < rpts.size():
+				rpoly.append(map_p(float(rpts[k]), float(rpts[k + 1])))
+				k += 2
+			if rpoly.size() >= 2:
+				draw_polyline(rpoly, Color("#8a7052"), maxf(4.0, 195.0 * s), true)
+				draw_polyline(rpoly, Color("#2b88d8"), maxf(3.0, 152.0 * s), true)
+
+		# Ruas vetoriais (terra primeiro, depois asfalto com borda escura)
+		var r: float = sqrt(vw * vw + vh * vh) * 0.62
+		var edges: Array = wrld.RG["edges"]
+		var near_e: Array = wrld.edges_near(float(MV["cx"]), float(MV["cy"]), r)
+		for ei in near_e:
+			var e: Dictionary = edges[ei]
+			if e["s"] != 2: continue
+			var lw: float = maxf(2.0, float(e["w"]) * s * 0.9)
+			var poly := PackedVector2Array()
+			for p in e["pts"]: poly.append(map_p(p[0], p[1]))
+			if poly.size() >= 2:
+				draw_polyline(poly, Color("#7d5532"), lw + 2.0, true)
+				draw_polyline(poly, Color("#b88454"), lw, true)
+		for ei in near_e:
+			var e: Dictionary = edges[ei]
+			if e["s"] == 2: continue
+			var lw: float = maxf(2.6, float(e["w"]) * s * 0.95)
+			var poly := PackedVector2Array()
+			for p in e["pts"]: poly.append(map_p(p[0], p[1]))
+			if poly.size() >= 2:
+				draw_polyline(poly, Color("#1f2229"), lw + 2.2, true)
+				draw_polyline(poly, Color("#3f444e") if int(e["c"]) <= 2 else Color("#525864"), lw, true)
+
+		# Pontes vetoriais
+		for B in wrld.BRIDGES:
+			var poly := PackedVector2Array()
+			for p in B["pts"]: poly.append(map_p(p[0], p[1]))
+			if poly.size() >= 2:
+				draw_polyline(poly, Color("#22252c"), maxf(4.0, float(B["w"]) * s * 1.1), true)
+				draw_polyline(poly, Color("#606772"), maxf(2.8, float(B["w"]) * s * 0.8), true)
+				draw_polyline(poly, Color("#f2c94c"), maxf(1.2, 5.0 * s), true)
+
+		# Prédios vetoriais nítidos quando aproximado
+		if vw < 11000.0:
+			for b in wrld.buildings:
+				var bx: float = float(b["cx"]); var by: float = float(b["cy"])
+				if bx < x0 - 300.0 or bx > x1 + 300.0 or by < y0 - 300.0 or by > y1 + 300.0: continue
+				var poly := PackedVector2Array()
+				for p in b["poly"]: poly.append(map_p(p[0], p[1]))
+				if poly.size() >= 3 and not Geometry2D.triangulate_polygon(poly).is_empty():
+					var is_spec: bool = b["kind"] == "special" or b.has("label")
+					draw_colored_polygon(poly, Color("#302642") if is_spec else Color("#4a4354"))
+					if vw < 4500.0:
+						var ol := poly.duplicate(); ol.append(poly[0])
+						draw_polyline(ol, Color(0, 0, 0, 0.35), 1.0, true)
+
+	# Rótulo da cidade e Rio Itapecuru
+	var C: Dictionary = wrld.RG["center"]
+	if s < map_s_min() * 2.0:
+		var cp: Vector2 = map_p(C["x"], C["y"])
+		_txt("MIRADOR · MA", cp.x, cp.y - 34.0, maxi(14, int(w / 32.0)), Color("#fff3c4"))
+	for riv in GData.OSMD["water"]:
+		if int(riv["k"]) == 0:
+			var m_idx: int = (riv["pts"].size() / 4) * 2
+			var rp: Vector2 = map_p(float(riv["pts"][m_idx]), float(riv["pts"][m_idx + 1]))
+			if rp.x > 20.0 and rp.x < w - 20.0 and rp.y > 20.0 and rp.y < h - 20.0:
+				_txt("Rio Itapecuru", rp.x, rp.y - 12.0, 12, Color("#d7f0ff"))
+			break
 
 	# Zonas de território (liberadas após a3_01)
 	if G["done"].has("a3_01") and not G["turf"].is_empty():
@@ -298,109 +473,92 @@ func _draw() -> void:
 			var z: Dictionary = zones[i]
 			var z0: Vector2 = map_p(z["cx"] - z["S"] * 0.5, z["cy"] - z["S"] * 0.5)
 			var r_rect := Rect2(z0.x, z0.y, z["S"] * s, z["S"] * s)
-			var col: Color = fc.get(G["turf"][i], Color(0, 0, 0, 0))
-			draw_rect(r_rect, col)
+			draw_rect(r_rect, fc.get(G["turf"][i], Color(0, 0, 0, 0)))
 			draw_rect(r_rect, Color(0, 0, 0, 0.18), false, 1.0)
 
-	# Ruas vetoriais e pontes quando aproximado
-	if vw < 9000.0:
-		var r: float = sqrt(vw * vw + vh * vh) * 0.6
-		var edges: Array = wrld.RG["edges"]
-		for ei in wrld.edges_near(float(MV["cx"]), float(MV["cy"]), r):
-			var e: Dictionary = edges[ei]
-			var col: Color = Color("#b88454") if e["s"] == 2 else (Color("#3b3f47") if e["c"] <= 2 else Color("#4e535d"))
-			var lw: float = maxf(1.6, float(e["w"]) * s * 0.55)
-			var poly := PackedVector2Array()
-			for p in e["pts"]: poly.append(map_p(p[0], p[1]))
-			if poly.size() >= 2: draw_polyline(poly, col, lw, true)
-		for B in wrld.BRIDGES:
-			var poly := PackedVector2Array()
-			for p in B["pts"]: poly.append(map_p(p[0], p[1]))
-			if poly.size() >= 2:
-				draw_polyline(poly, Color("#3a3d44"), maxf(2.4, float(B["w"]) * s * 0.72), true)
-				draw_polyline(poly, Color("#7f878f"), maxf(1.2, float(B["w"]) * s * 0.12), true)
-				draw_polyline(poly, Color("#f2c94c"), maxf(1.0, 1.8 * s * 40.0), true)
-
-	# Rota GPS roxa
+	# Rota GPS roxa com brilho
 	var pl: Dictionary = G["player"]; var f: Dictionary = pl["car"] if pl["car"] != null else pl
 	var hud: Variant = GState.hud
 	var route: Variant = hud.wp_path if (hud.wp_path != null and hud.wp_path.size() > 1) else ([{"x": f["x"], "y": f["y"]}, {"x": G["waypoint"]["x"], "y": G["waypoint"]["y"]}] if G["waypoint"] != null else hud.gps_path)
 	if route != null and route.size() > 1:
 		var rpoly := PackedVector2Array()
 		for p in route: rpoly.append(map_p(p["x"], p["y"]))
-		draw_polyline(rpoly, Color(40.0 / 255.0, 0.0, 60.0 / 255.0, 0.55), maxf(6.0, 7.0 * s * 40.0), true)
-		draw_polyline(rpoly, Color("#e0a6ff"), maxf(3.5, 4.5 * s * 40.0), true)
+		draw_polyline(rpoly, Color(0.18, 0.02, 0.30, 0.7), maxf(6.5, 8.0 * s * 36.0), true)
+		draw_polyline(rpoly, Color("#d98aff"), maxf(3.8, 4.8 * s * 36.0), true)
 
-	# Ícones de lugares
-	var names: Dictionary = {"safe": "Casa (salvar)", "arsenal": "Arsenal", "paint": "Pintura", "hosp": "Hospital", "pol": "Delegacia"}
-	var show_nm: bool = s > 0.028
-	for ic in hud.place_icons():
-		var pt: Vector2 = map_p(ic["x"], ic["y"])
+	# Pontos de Interesse nomeados (Hospital, Delegacia, Praças, Casa, Arsenal, etc.)
+	var show_minor_lbl: bool = vw < 6500.0
+	var show_major_lbl: bool = vw < 18000.0
+	for poi in get_city_pois():
+		var pt: Vector2 = map_p(poi["x"], poi["y"])
 		if pt.x < -40.0 or pt.y < -40.0 or pt.x > w + 40.0 or pt.y > h + 40.0: continue
-		draw_rect(Rect2(pt.x - 8.0, pt.y - 8.0, 16.0, 16.0), Color("#111111"))
-		_txt(str(ic["letter"]), pt.x, pt.y + 0.5, 11, Color(str(ic["color"])))
-		if show_nm or not ic["small"]:
-			var nm: String = "" if ic["small"] else str(ic.get("name", names.get(ic["key"], "")))
-			if not nm.is_empty():
-				_txt(nm, pt.x + 1.0, pt.y + 16.0, 10, Color.BLACK)
-				_txt(nm, pt.x, pt.y + 15.0, 10, Color.WHITE)
+		var is_major: bool = bool(poi["major"])
+		var is_vending: bool = str(poi["key"]) == "vending"
+		if is_vending and vw > 11000.0: continue
+		var col := Color(str(poi["color"]))
+		var rad: float = 10.5 if is_major else (7.5 if is_vending else 8.5)
+		var is_hov: bool = MV["hover_poi"] != null and MV["hover_poi"].get("name", "") == poi["name"] and GMath.dist2(float(MV["hover_poi"]["x"]), float(MV["hover_poi"]["y"]), float(poi["x"]), float(poi["y"])) < 1.0
+		if is_hov:
+			rad += 2.5
+			draw_circle(pt, rad + 4.0, Color(col.r, col.g, col.b, 0.35))
+		draw_circle(pt, rad, Color("#12101e"))
+		draw_arc(pt, rad, 0.0, TAU, 20, col, 2.2, true)
+		_txt(str(poi["letter"]), pt.x, pt.y + 0.5, 11 if is_major else 9, col, HORIZONTAL_ALIGNMENT_CENTER, false)
+		if (is_major and show_major_lbl) or (not is_major and not is_vending and show_minor_lbl):
+			_draw_pill_label(str(poi["name"]), pt.x, pt.y + rad + 11.0, 10, col)
 
-	# Marcadores ativos
+	# Marcadores de missão ativos
 	for m in GState.missions.active_markers():
 		if m == G["waypoint"]: continue
 		var pt: Vector2 = map_p(m["x"], m["y"])
 		if pt.x < -30.0 or pt.y < -30.0 or pt.x > w + 30.0 or pt.y > h + 30.0: continue
-		draw_circle(pt, 7.0, Color(str(m["color"])))
-		draw_arc(pt, 7.0, 0.0, TAU, 16, Color.BLACK, 2.0, true)
-		if m.has("letter"): _txt(str(m["letter"]), pt.x, pt.y + 0.5, 9, Color("#111111"))
+		draw_circle(pt, 8.0, Color(str(m["color"])))
+		draw_arc(pt, 8.0, 0.0, TAU, 16, Color.BLACK, 2.0, true)
+		if m.has("letter"): _txt(str(m["letter"]), pt.x, pt.y + 0.5, 10, Color("#111111"), HORIZONTAL_ALIGNMENT_CENTER, false)
 
-	# Pino do waypoint
+	# Pino do destino marcado (waypoint)
 	if G["waypoint"] != null:
 		var pt: Vector2 = map_p(G["waypoint"]["x"], G["waypoint"]["y"])
-		var wpad: float = 22.0
-		if pt.x < wpad or pt.y < wpad or pt.x > w - wpad or pt.y > h - wpad:
-			var dx: float = pt.x - w * 0.5; var dy: float = pt.y - h * 0.5
-			var sc: float = maxf(absf(dx) / maxf(1.0, w * 0.5 - wpad), absf(dy) / maxf(1.0, h * 0.5 - wpad))
-			pt = Vector2(w * 0.5 + dx / sc, h * 0.5 + dy / sc)
-		var pin := PackedVector2Array([
-			Vector2(pt.x, pt.y + 8.0), Vector2(pt.x + 9.0, pt.y - 12.0),
-			Vector2(pt.x + 9.0, pt.y - 24.0), Vector2(pt.x, pt.y - 31.0),
-			Vector2(pt.x - 9.0, pt.y - 24.0), Vector2(pt.x - 9.0, pt.y - 12.0),
-		])
+		draw_circle(pt, 12.0, Color(0.78, 0.49, 1.0, 0.35))
+		var pin := PackedVector2Array([pt, Vector2(pt.x - 8.0, pt.y - 18.0), Vector2(pt.x + 8.0, pt.y - 18.0)])
 		draw_colored_polygon(pin, Color("#c77dff"))
-		pin.append(pin[0]); draw_polyline(pin, Color.BLACK, 2.0, true)
-		draw_circle(Vector2(pt.x, pt.y - 20.0), 5.0, Color.WHITE)
-		_txt(fmt_coord(G["waypoint"]["x"], G["waypoint"]["y"]), pt.x, pt.y + 22.0, 11, Color("#f4d6ff"), HORIZONTAL_ALIGNMENT_CENTER, true)
+		draw_circle(Vector2(pt.x, pt.y - 20.0), 8.0, Color("#c77dff"))
+		draw_circle(Vector2(pt.x, pt.y - 20.0), 4.0, Color.WHITE)
 
 	# Seta do jogador
 	var pp: Vector2 = map_p(f["x"], f["y"])
-	var pad: float = 16.0
-	if pp.x < pad or pp.y < pad or pp.x > w - pad or pp.y > h - pad:
-		var dx: float = pp.x - w * 0.5; var dy: float = pp.y - h * 0.5
-		var sc: float = maxf(absf(dx) / maxf(1.0, w * 0.5 - pad), absf(dy) / maxf(1.0, h * 0.5 - pad))
-		pp = Vector2(w * 0.5 + dx / sc, h * 0.5 + dy / sc)
-	var ca: float = cos(float(f["a"])); var sa: float = sin(float(f["a"]))
-	var p_base: Array = [Vector2(12, 0), Vector2(-7, -8), Vector2(-2, 0), Vector2(-7, 8)]
-	var p_poly := PackedVector2Array()
-	for bp in p_base: p_poly.append(Vector2(pp.x + bp.x * ca - bp.y * sa, pp.y + bp.x * sa + bp.y * ca))
-	draw_colored_polygon(p_poly, Color.WHITE)
-	p_poly.append(p_poly[0]); draw_polyline(p_poly, Color.BLACK, 2.0, true)
+	var pa: float = float(f["a"])
+	var pca: float = cos(pa); var psa: float = sin(pa)
+	var pl_base: Array = [Vector2(12, 0), Vector2(-7, -8), Vector2(-3, 0), Vector2(-7, 8)]
+	var pl_poly := PackedVector2Array()
+	for bp in pl_base: pl_poly.append(Vector2(pp.x + bp.x * pca - bp.y * psa, pp.y + bp.x * psa + bp.y * pca))
+	draw_colored_polygon(pl_poly, Color.WHITE)
+	pl_poly.append(pl_poly[0])
+	draw_polyline(pl_poly, Color.BLACK, 2.2, true)
 
-	# Escala dinâmica + Norte + créditos
-	var meters: Array = [20, 50, 100, 200, 500, 1000, 2000]
-	var best_m: int = 200; var bd: float = 1e9
-	for m in meters:
-		var d: float = absf(float(m) * 10.0 * s - 90.0)
-		if d < bd: bd = d; best_m = m
+	# Tooltip flutuante ao passar o mouse sobre um ponto
+	if MV["hover_poi"] != null:
+		var hp: Dictionary = MV["hover_poi"]
+		var hpos: Vector2 = MV["hover_pos"]
+		var d_s: String = fmt_dist(GMath.dist(f["x"], f["y"], float(hp["x"]), float(hp["y"])))
+		var tip_txt: String = str(hp["name"]) + " · " + d_s + " (clique p/ rota)"
+		var tx: float = clampf(hpos.x, 120.0, w - 120.0)
+		var ty: float = maxf(24.0, hpos.y - 26.0)
+		_draw_pill_label(tip_txt, tx, ty, 11, Color(str(hp.get("color", "#ffb02e"))))
+
+	# Barra de escala + Bússola Norte
+	var target_m: float = 100.0 / s / 10.0
+	var steps: Array = [50, 100, 200, 500, 1000, 2000]
+	var best_m: int = 50
+	for st_m in steps:
+		if float(st_m) <= target_m * 1.4: best_m = st_m
 	var bar: float = float(best_m) * 10.0 * s
-	var bx: float = 14.0; var by: float = h - 28.0
-	draw_rect(Rect2(bx - 6.0, by - 14.0, bar + 12.0, 22.0), Color(0, 0, 0, 0.55))
+	var bx: float = 16.0; var by: float = h - 18.0
+	draw_rect(Rect2(bx - 6.0, by - 16.0, bar + 12.0, 24.0), Color(0, 0, 0, 0.58))
 	draw_line(Vector2(bx, by), Vector2(bx + bar, by), Color.WHITE, 2.0)
 	draw_line(Vector2(bx, by - 5.0), Vector2(bx, by + 5.0), Color.WHITE, 2.0)
 	draw_line(Vector2(bx + bar, by - 5.0), Vector2(bx + bar, by + 5.0), Color.WHITE, 2.0)
-	_txt((str(best_m / 1000) + " km") if best_m >= 1000 else (str(best_m) + " m"), bx + bar * 0.5, by - 6.0, 11, Color.WHITE)
+	_txt((str(best_m / 1000) + " km") if best_m >= 1000 else (str(best_m) + " m"), bx + bar * 0.5, by - 8.0, 11, Color.WHITE)
 
-	draw_circle(Vector2(w - 28.0, 28.0), 16.0, Color(0, 0, 0, 0.55))
+	draw_circle(Vector2(w - 28.0, 28.0), 14.0, Color(0, 0, 0, 0.58))
 	_txt("N", w - 28.0, 28.0, 13, Color.WHITE)
-	draw_rect(Rect2(0, h - 16.0, w, 16.0), Color(0, 0, 0, 0.5))
-	_txt("Ruas: © OSM · Prédios: Google Open Buildings (CC BY 4.0)", w - 6.0, h - 8.0, 9, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_RIGHT)

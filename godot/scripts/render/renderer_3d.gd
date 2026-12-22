@@ -29,6 +29,9 @@ var water_mat: ShaderMaterial = null
 var rad_tex: ImageTexture = null
 var atlas_tex: ImageTexture = null
 var gdet_tex: ImageTexture = null
+var grama_tex: ImageTexture = null
+var terra_tex: ImageTexture = null
+var asfalto_tex: ImageTexture = null
 
 var chunk_idx: Dictionary = {}
 var g_chunks: Dictionary = {}
@@ -80,6 +83,9 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	rad_tex = GState.mesh_builder.make_rad_tex()
 	atlas_tex = GState.mesh_builder.make_atlas_tex()
 	gdet_tex = GData.get_tex("gramaHD", true)
+	grama_tex = GData.get_tex("grama", true)
+	terra_tex = GData.get_tex("terra", true)
+	asfalto_tex = GData.get_tex("asfalto", true)
 	_ground_shader = load("res://shaders/ground.gdshader")
 
 	# Câmera
@@ -261,6 +267,9 @@ func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _ground_shader if _ground_shader != null else load("res://shaders/ground.gdshader")
 	m.set_shader_parameter("albedo_tex", tex)
+	if grama_tex != null: m.set_shader_parameter("tex_grama", grama_tex)
+	if terra_tex != null: m.set_shader_parameter("tex_terra", terra_tex)
+	if asfalto_tex != null: m.set_shader_parameter("tex_asfalto", asfalto_tex)
 	if gdet_tex != null:
 		m.set_shader_parameter("g_det", gdet_tex)
 		m.set_shader_parameter("g_det_on", 1.0)
