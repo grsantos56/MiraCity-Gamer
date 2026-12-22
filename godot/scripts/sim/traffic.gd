@@ -3,7 +3,7 @@ extends RefCounted
 ## Trânsito contínuo: curvas Bézier em cruzamentos, fila de semáforo, reserva de vez,
 ## desvio de carros parados e buzina para pedestres.
 
-const TRF: Dictionary = {"LOOK": 420.0, "GAP": 9.0, "BRK": 58.0, "HARD": 95.0, "CREEP": 14.0}
+const TRF: Dictionary = {"LOOK": 420.0, "GAP": 26.0, "BRK": 76.0, "HARD": 115.0, "CREEP": 12.0}
 
 func box_of(n: Dictionary) -> float:
 	if n["box"] <= 0.0:
@@ -285,8 +285,8 @@ func scan_path(c: Dictionary, range_v: float) -> Variant:
 		var ow: float = o["spec"]["wid"] * 0.5
 		var side: float = sa * ol + ca * ow
 		var lon: float = ca * ol + sa * ow
-		if q["s"] - lon - front < -8.0 and absf(q["lat"] - ai["shift"]) > hw * 0.8: continue
-		if q["d"] > side + hw + 3.0 + absf(ai["shift"]) or absf(q["lat"] - ai["shift"]) > side + hw + 3.0: continue
+		if q["s"] - lon - front < -14.0 and absf(q["lat"] - ai["shift"]) > hw * 0.9: continue
+		if q["d"] > side + hw + 5.5 + absf(ai["shift"]) or absf(q["lat"] - ai["shift"]) > side + hw + 5.5: continue
 		var v: float = o["vx"] * q["ux"] + o["vy"] * q["uy"]
 		var h: Dictionary = {"gap": q["s"] - lon - front, "v": maxf(0.0, v), "o": o, "s": q["s"], "lon": lon, "lat": q["lat"], "side": side, "ped": false}
 		cars_seen.append(h)
@@ -502,23 +502,26 @@ func ai_traffic(c: Dictionary, dt: float) -> void:
 	if ob != null and not (ai["squeeze"] > clk and not ob["ped"]):
 		var gap: float = ob["gap"] - TRF["GAP"]
 		var o: Dictionary = ob["o"]
-		if not ob["ped"] and ai["wait"] > 7.0 and o["driver"] != null and o["ai"].has("J") and o["speed"] < 6.0 and cos(o["a"] - c["a"]) < 0.5 and c["id"] < o["id"]:
-			ai["squeeze"] = clk + 4.0
-		if not ob["ped"] and ai["wait"] > 2.5 and ob["gap"] > 1.5 and o["ai"].get("ob", null) == c and c["id"] < o["id"]:
+		if not ob["ped"] and ai["wait"] > 8.0 and o["driver"] != null and o["ai"].has("J") and o["speed"] < 4.0 and cos(o["a"] - c["a"]) < 0.25 and c["id"] < o["id"]:
+			ai["squeeze"] = clk + 3.0
+		if not ob["ped"] and ai["wait"] > 3.5 and ob["gap"] > 6.0 and o["ai"].get("ob", null) == c and cos(o["a"] - c["a"]) < 0.25 and c["id"] < o["id"]:
 			gap = maxf(gap, 4.0)
-		var v: float = (0.0 if ob["v"] < 4.0 else ob["v"] * 0.8) if gap <= 0.0 else minf(sqrt(ob["v"] * ob["v"] + 2.0 * TRF["BRK"] * gap), ob["v"] + gap * 1.6 + 2.0)
+		var v: float = 0.0 if (gap <= 0.0 and ob["v"] < 10.0) else ((ob["v"] * 0.65) if gap <= 0.0 else minf(sqrt(ob["v"] * ob["v"] + 2.0 * TRF["BRK"] * gap), ob["v"] + gap * 1.4 + 1.0))
+		if ob["gap"] < 14.0:
+			v = 0.0
 		if v < sp:
 			sp = v
 			if jd >= 1e8 or jd > ob["gap"]:
 				ai["why"] = "pessoa" if ob["ped"] else "carro"
 	if ai["squeeze"] > clk:
-		sp = minf(sp, 22.0)
-	ai["ob"] = ob["o"] if (ob != null and not ob["ped"] and ob["gap"] < 30.0) else null
+		sp = minf(sp, 18.0)
+	ai["ob"] = ob["o"] if (ob != null and not ob["ped"] and ob["gap"] < 36.0) else null
 	go_around(c, ob, dt)
 	var aim: Dictionary = path_at(P, int(ai["i"]), ai["s"] + clampf(15.0 + c["speed"] * 0.24, 17.0, 70.0))
 	GState.ai.drive_toward(c, aim["x"] - aim["uy"] * ai["shift"], aim["y"] + aim["ux"] * ai["shift"], sp)
 	if sp < 1.0:
-		c["throttle"] = -1.0 if c["vf"] > 5.0 else 0.0
+		c["throttle"] = -1.0 if c["vf"] > 2.5 else 0.0
+		c["hb"] = true
 	honk_ped(c, dt)
 	if c["speed"] < 6.0: ai["wait"] += dt
 	else: ai["wait"] = 0.0
@@ -543,19 +546,19 @@ func go_around(c: Dictionary, ob: Variant, dt: float) -> void:
 	elif ai["pass"] == null:
 		ai["block"] = 0.0
 	var clk: float = GState.G["clock"]
-	if ai["block"] > 1.5 and ai["pass"] == null and still:
-		var need: float = ob["side"] + c["spec"]["wid"] * 0.5 + 6.0
+	if ai["block"] > 1.8 and ai["pass"] == null and still:
+		var need: float = ob["side"] + c["spec"]["wid"] * 0.5 + 8.0
 		for t in [ob["lat"] - need, ob["lat"] + need]:
-			if absf(t) > 58.0: continue
+			if absf(t) > 28.0: continue
 			var free: bool = true
 			for o in GState.G["cars"]:
-				if o == c or o == ob["o"] or GMath.dist2(o["x"], o["y"], c["x"], c["y"]) > 260.0 * 260.0:
+				if o == c or o == ob["o"] or GMath.dist2(o["x"], o["y"], c["x"], c["y"]) > 280.0 * 280.0:
 					continue
 				var q: Variant = path_near(ai["P"], o["x"], o["y"], int(ai["i"]), int(ai["i"]) + 12)
-				if q != null and q["s"] > ai["s"] - 10.0 and absf(q["lat"] - t) < o["spec"]["wid"] * 0.5 + c["spec"]["wid"] * 0.5 + 4.0:
+				if q != null and q["s"] > ai["s"] - 16.0 and absf(q["lat"] - t) < o["spec"]["wid"] * 0.5 + c["spec"]["wid"] * 0.5 + 8.0:
 					free = false; break
 			if free:
-				ai["pass"] = {"t": t, "s": ob["s"] + ob["lon"] + c["spec"]["len"] * 0.6, "until": clk + 9.0}
+				ai["pass"] = {"t": t, "s": ob["s"] + ob["lon"] + c["spec"]["len"] * 0.65, "until": clk + 8.0}
 				break
 	if ai["pass"] != null:
 		want = ai["pass"]["t"]

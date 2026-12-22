@@ -10,6 +10,34 @@ const MODEL_FOR: Dictionary = {
 	"van": "hilux", "esportivo": "unoz", "muscle": "hilux",
 }
 const MODEL_BAR: Dictionary = {"viatura": [0.08, 0.392]}
+# [frontX, rearX, trackZ, radiusF, radiusR, width] em fração do comprimento L do modelo Meshy
+const MODEL_WHEELS: Dictionary = {
+	"carro":   [0.338, -0.333, 0.212, 0.072, 0.072, 0.036],
+	"hilux":   [0.319, -0.279, 0.183, 0.070, 0.070, 0.034],
+	"picape":  [0.331, -0.232, 0.177, 0.068, 0.068, 0.034],
+	"uno":     [0.319, -0.313, 0.216, 0.068, 0.068, 0.035],
+	"unoz":    [0.320, -0.301, 0.197, 0.069, 0.069, 0.035],
+	"viatura": [0.309, -0.283, 0.158, 0.065, 0.065, 0.032],
+	"sw4":     [0.296, -0.275, 0.180, 0.072, 0.072, 0.035],
+	"gol":     [0.317, -0.297, 0.224, 0.069, 0.069, 0.035],
+	"trator":  [0.219, -0.277, 0.238, 0.070, 0.092, 0.042],
+	"moto":    [0.346, -0.339, 0.000, 0.118, 0.118, 0.046],
+	"pop":     [0.355, -0.324, 0.000, 0.110, 0.110, 0.044],
+}
+# [fx, fy, fz, rx, ry, rz] posições exatas dos faróis dianteiros e lanternas traseiras em fração de L
+const MODEL_LIGHTS: Dictionary = {
+	"carro":   [0.493, 0.195, 0.155, -0.493, 0.220, 0.155],
+	"hilux":   [0.495, 0.190, 0.130, -0.498, 0.210, 0.130],
+	"picape":  [0.472, 0.205, 0.138, -0.486, 0.225, 0.138],
+	"uno":     [0.490, 0.180, 0.140, -0.496, 0.205, 0.140],
+	"unoz":    [0.493, 0.172, 0.138, -0.478, 0.195, 0.138],
+	"viatura": [0.495, 0.170, 0.118, -0.498, 0.195, 0.118],
+	"sw4":     [0.495, 0.180, 0.128, -0.482, 0.205, 0.128],
+	"gol":     [0.487, 0.152, 0.138, -0.470, 0.178, 0.138],
+	"trator":  [0.498, 0.235, 0.075, -0.438, 0.250, 0.080],
+	"moto":    [0.282, 0.478, 0.000, -0.332, 0.435, 0.000],
+	"pop":     [0.292, 0.468, 0.000, -0.418, 0.435, 0.000],
+}
 const GUN_SCALE: Dictionary = {"pistol": 1.5, "smg": 1.9, "shotgun": 1.65, "rifle": 1.65, "sniper": 1.6}
 const GUN_LOOK: Dictionary = {
 	"player": {"pistol": ["Pistol_2"], "smg": ["SubmachineGun_2"], "shotgun": ["Shotgun_3"], "rifle": ["AssaultRifle_2"], "sniper": ["SniperRifle_6"]},
@@ -28,8 +56,10 @@ var lb_mesh_s: BoxMesh = null
 var lb_red: StandardMaterial3D = null
 var lb_blue: StandardMaterial3D = null
 var lb_off: StandardMaterial3D = null
-var hl_mesh: SphereMesh = null
+var hl_mesh: BoxMesh = null
+var hl_moto_mesh: BoxMesh = null
 var tl_mesh: BoxMesh = null
+var tl_moto_mesh: BoxMesh = null
 var hl_mat: StandardMaterial3D = null
 var tl_mat: StandardMaterial3D = null
 
@@ -60,9 +90,11 @@ func init_shared_mats() -> void:
 	lb_blue = StandardMaterial3D.new(); lb_blue.albedo_color = Color("#2060ff"); lb_blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lb_off = StandardMaterial3D.new(); lb_off.albedo_color = Color("#553333"); lb_off.roughness = 1.0
 
-	hl_mesh = SphereMesh.new(); hl_mesh.radius = 1.25; hl_mesh.height = 2.5; hl_mesh.radial_segments = 8; hl_mesh.rings = 6
-	tl_mesh = BoxMesh.new(); tl_mesh.size = Vector3(0.9, 1.4, 2.6)
-	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.95, 0.80, 0.95); hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; hl_mat.disable_fog = true
+	hl_mesh = BoxMesh.new(); hl_mesh.size = Vector3(0.45, 1.05, 2.35)
+	hl_moto_mesh = BoxMesh.new(); hl_moto_mesh.size = Vector3(0.45, 1.05, 1.35)
+	tl_mesh = BoxMesh.new(); tl_mesh.size = Vector3(0.45, 0.95, 2.2)
+	tl_moto_mesh = BoxMesh.new(); tl_moto_mesh.size = Vector3(0.4, 0.70, 1.05)
+	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.95, 0.78, 0.92); hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; hl_mat.disable_fog = true
 	tl_mat = StandardMaterial3D.new(); tl_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.88); tl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; tl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; tl_mat.disable_fog = true
 
 # ---------- construtor de geometria (GB) ----------
@@ -131,9 +163,9 @@ func gb_box(g: Dictionary, x0: float, y0: float, z0: float, x1: float, y1: float
 	if bool(o.get("bottom", false)):
 		gb_poly(g, [Vector3(x0, y0, z0), Vector3(x1, y0, z0), Vector3(x1, y0, z1), Vector3(x0, y0, z1)], col, null)
 
-func gb_cyl_x(g: Dictionary, cx: float, cy: float, cz: float, r: float, w: float, segs: int, col: Color) -> void:
+func gb_cyl_x(g: Dictionary, cx: float, cy: float, cz: float, r: float, w: float, segs: int, col: Color, cap_col: Variant = null) -> void:
 	var z0: float = cz - w * 0.5; var z1: float = cz + w * 0.5
-	var rim_c: Color = GMath.cmul(col, 1.6)
+	var rim_c: Color = cap_col if cap_col != null else GMath.cmul(col, 1.15)
 	for k in range(segs):
 		var a0: float = float(k) / float(segs) * TAU
 		var a1: float = float(k + 1) / float(segs) * TAU
@@ -657,8 +689,6 @@ func car_geo(type_name: String, color: String, stripe: Variant) -> ArrayMesh:
 		var sp: bool = type_name == "esportivo"
 		var ch: float = 5.0 if sp else 6.5
 		gb_box(g, -L * (0.22 if sp else 0.27), top, -W * 0.5 + 2.0, L * (0.12 if sp else 0.16), top + ch, W * 0.5 - 2.0, gl, {"top": body})
-	for wxy in [[L * 0.3, -W * 0.5 + 1.5], [L * 0.3, W * 0.5 - 1.5], [-L * 0.3, -W * 0.5 + 1.5], [-L * 0.3, W * 0.5 - 1.5]]:
-		gb_cyl_x(g, wxy[0], wr, wxy[1], wr, 3.4, 8, tire)
 	if not dead:
 		var hl: Color = c3("#fff6cc"); var tl: Color = c3("#e01818")
 		gb_box(g, L * 0.5, by + bh * 0.55, -W * 0.5 + 1.5, L * 0.5 + 0.6, by + bh * 0.85, -W * 0.5 + 5.5, hl)
@@ -673,6 +703,43 @@ func car_geo(type_name: String, color: String, stripe: Variant) -> ArrayMesh:
 			gb_box(g, -L * 0.08, top + 6.5, -4.0, -L * 0.08 + 5.0, top + 9.5, 4.0, c3("#222222"), {"top": c3("#ffffff")})
 		if stripe != null:
 			gb_box(g, -L * 0.5 + 1.0, top + 0.05, -2.2, L * 0.5 - 1.0, top + 0.25, 2.2, c3(str(stripe)))
+	var mesh: ArrayMesh = gb_geo(g)
+	geo_cache[key] = mesh
+	return mesh
+
+func _make_wheel_mesh(r: float, w: float) -> ArrayMesh:
+	var key: String = "wh2_%.2f_%.2f" % [r, w]
+	if geo_cache.has(key):
+		return geo_cache[key]
+	var g: Dictionary = gb_new()
+	var tire: Color = c3("#141518")
+	var sidewall: Color = c3("#1c1e23")
+	var hub: Color = c3("#2d323a")
+	var rim: Color = c3("#6c7480")
+	var center_cap: Color = c3("#23272d")
+	# Pneu principal (14 lados em torno do eixo Z) com lateral escura realista
+	gb_cyl_x(g, 0.0, 0.0, 0.0, r, w, 14, tire, sidewall)
+	# Aro metálico discreto + 5 raios finos visíveis na rotação sem parecer branco estourado
+	var rr: float = r * 0.56
+	var rw: float = w * 0.5 + 0.07
+	gb_cyl_x(g, 0.0, 0.0, 0.0, rr, w + 0.06, 12, hub, hub)
+	var sp_t: float = maxf(0.18, r * 0.085)
+	for si in range(5):
+		var a: float = float(si) / 5.0 * TAU
+		var ca: float = cos(a); var sa: float = sin(a)
+		var px: float = -sa * sp_t; var py: float = ca * sp_t
+		var ex: float = ca * rr * 0.90; var ey: float = sa * rr * 0.90
+		var q_f: Array = [
+			Vector3(px, py, rw), Vector3(ex + px, ey + py, rw),
+			Vector3(ex - px, ey - py, rw), Vector3(-px, -py, rw)
+		]
+		var q_b: Array = [
+			Vector3(-px, -py, -rw), Vector3(ex - px, ey - py, -rw),
+			Vector3(ex + px, ey + py, -rw), Vector3(px, py, -rw)
+		]
+		gb_poly(g, q_f, rim)
+		gb_poly(g, q_b, rim)
+	gb_cyl_x(g, 0.0, 0.0, 0.0, r * 0.18, w + 0.18, 8, center_cap, center_cap)
 	var mesh: ArrayMesh = gb_geo(g)
 	geo_cache[key] = mesh
 	return mesh
@@ -706,7 +773,43 @@ func make_car_node(c: Dictionary) -> Dictionary:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		inner.add_child(mi)
 
-	var data: Dictionary = {"root": root, "piv": piv, "inner": inner, "mh": mh, "lb": null, "lbHide": false, "hl": [], "tl": []}
+	var data: Dictionary = {"root": root, "piv": piv, "inner": inner, "mh": mh, "lb": null, "lbHide": false, "hl": [], "tl": [], "wheels": null}
+	# Rodas 3D animadas encaixadas nas medidas reais de cada modelo 3D (giro + esterço)
+	var L_w: float = float(c["spec"]["len"]); var W_w: float = float(c["spec"]["wid"])
+	var is_moto: bool = bool(c["spec"].get("moto", 0))
+	var wp: Variant = MODEL_WHEELS.get(str(mk), null) if mk != null else null
+	var wr_f: float = (float(wp[3]) * L_w) if wp != null else (L_w * 0.12 if is_moto else clampf(L_w * 0.070, 2.4, 3.5))
+	var wr_r: float = (float(wp[4]) * L_w) if wp != null else wr_f
+	var ww: float = (float(wp[5]) * L_w) if wp != null else (1.0 if is_moto else clampf(W_w * 0.085, 1.4, 2.2))
+	var wf_mesh: ArrayMesh = _make_wheel_mesh(wr_f, ww)
+	var wr_mesh: ArrayMesh = wf_mesh if absf(wr_r - wr_f) < 0.05 else _make_wheel_mesh(wr_r, ww)
+	var front_pivs: Array = []
+	var spin_meshes: Array = []
+	var add_wheel: Callable = func(wx: float, wy: float, wz: float, is_front: bool, w_msh: ArrayMesh) -> void:
+		var holder := Node3D.new()
+		holder.position = Vector3(wx, wy, wz)
+		inner.add_child(holder)
+		var wm := MeshInstance3D.new()
+		wm.mesh = w_msh
+		wm.material_override = vc_mat
+		wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(wm)
+		if is_front: front_pivs.append(holder)
+		spin_meshes.append(wm)
+	if is_moto:
+		var fx_m: float = (float(wp[0]) * L_w) if wp != null else (L_w * 0.34)
+		var rx_m: float = (float(wp[1]) * L_w) if wp != null else (-L_w * 0.34)
+		add_wheel.call(fx_m, wr_f, 0.0, true, wf_mesh)
+		add_wheel.call(rx_m, wr_r, 0.0, false, wr_mesh)
+	else:
+		var wf_x: float = (float(wp[0]) * L_w) if wp != null else (L_w * 0.30)
+		var wr_x: float = (float(wp[1]) * L_w) if wp != null else (-L_w * 0.30)
+		var wz_off: float = (float(wp[2]) * L_w - ww * 0.42) if wp != null else (W_w * 0.5 - ww * 0.55)
+		add_wheel.call(wf_x, wr_f, -wz_off, true, wf_mesh)
+		add_wheel.call(wf_x, wr_f, wz_off, true, wf_mesh)
+		add_wheel.call(wr_x, wr_r, -wz_off, false, wr_mesh)
+		add_wheel.call(wr_x, wr_r, wz_off, false, wr_mesh)
+	data["wheels"] = {"front": front_pivs, "spin": spin_meshes, "r": wr_f}
 	if c["spec"].get("police", 0) and not c["dead"]:
 		var tall: bool = c["type"] == "blindado"
 		var bar: Variant = MODEL_BAR.get(mk, null) if mk != null else null
@@ -720,21 +823,24 @@ func make_car_node(c: Dictionary) -> Dictionary:
 			a.visible = false; b.visible = false; data["lbHide"] = true
 
 	if not c["dead"]:
-		var L: float = c["spec"]["len"]; var W: float = c["spec"]["wid"]
+		var L: float = float(c["spec"]["len"]); var W: float = float(c["spec"]["wid"])
 		var moto: bool = bool(c["spec"].get("moto", 0))
-		var hy: float = (mh * 0.34) if mk != null else (2.6 + (15.0 if (c["type"] == "van" or c["type"] == "blindado") else (8.5 if c["type"] == "picape" else 8.0)) * 0.58)
-		var fx: float = L * (0.50 if mk != null else 0.49)
-		var tx: float = -L * (0.50 if mk != null else 0.49)
-		var sz: float = 0.0 if moto else W * (0.30 if mk != null else 0.34)
+		var lp: Variant = MODEL_LIGHTS.get(str(mk), null) if mk != null else null
+		var fx: float = (float(lp[0]) * L) if lp != null else (L * 0.49)
+		var fy: float = (float(lp[1]) * L) if lp != null else (2.6 + (15.0 if (c["type"] == "van" or c["type"] == "blindado") else (8.5 if c["type"] == "picape" else 8.0)) * 0.58)
+		var fz: float = (float(lp[2]) * L) if lp != null else (0.0 if moto else W * 0.34)
+		var rx: float = (float(lp[3]) * L) if lp != null else (-L * 0.49)
+		var ry: float = (float(lp[4]) * L) if lp != null else fy
+		var rz: float = (float(lp[5]) * L) if lp != null else fz
 		var add_l: Callable = func(msh: Mesh, mat: Material, x: float, y: float, z: float) -> MeshInstance3D:
 			var mi := MeshInstance3D.new(); mi.mesh = msh; mi.material_override = mat; mi.position = Vector3(x, y, z)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.visible = false; inner.add_child(mi); return mi
 		if moto:
-			data["hl"] = [add_l.call(hl_mesh, hl_mat, fx, hy, 0.0)]
-			data["tl"] = [add_l.call(tl_mesh, tl_mat, tx, hy, 0.0)]
+			data["hl"] = [add_l.call(hl_moto_mesh, hl_mat, fx, fy, 0.0)]
+			data["tl"] = [add_l.call(tl_moto_mesh, tl_mat, rx, ry, 0.0)]
 		else:
-			data["hl"] = [add_l.call(hl_mesh, hl_mat, fx, hy, -sz), add_l.call(hl_mesh, hl_mat, fx, hy, sz)]
-			data["tl"] = [add_l.call(tl_mesh, tl_mat, tx, hy, -sz), add_l.call(tl_mesh, tl_mat, tx, hy, sz)]
+			data["hl"] = [add_l.call(hl_mesh, hl_mat, fx, fy, -fz), add_l.call(hl_mesh, hl_mat, fx, fy, fz)]
+			data["tl"] = [add_l.call(tl_mesh, tl_mat, rx, ry, -rz), add_l.call(tl_mesh, tl_mat, rx, ry, rz)]
 	return data
 
 func make_heli_node() -> Dictionary:

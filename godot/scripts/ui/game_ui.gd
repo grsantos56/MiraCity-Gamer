@@ -82,6 +82,7 @@ var _map_poi_list: VBoxContainer = null
 var _radio_modal: Control = null
 var _radio_status: Label = null
 var _radio_portable_btn: Button = null
+var _radio_car_out_btn: Button = null
 var _radio_list: VBoxContainer = null
 var _radio_in_name: LineEdit = null
 var _radio_in_genre: LineEdit = null
@@ -684,12 +685,12 @@ func _build_radio_modal() -> void:
 		_render_radio())
 	top_row.add_child(b_off)
 
-	_radio_portable_btn = _make_btn("A pé: desligado", false, 10)
-	_radio_portable_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_radio_portable_btn.pressed.connect(func():
-		GState.audio.AU["portable"] = not bool(GState.audio.AU.get("portable", false))
+	_radio_car_out_btn = _make_btn("Som fora (carro de som · K): ligado", false, 10)
+	_radio_car_out_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_radio_car_out_btn.pressed.connect(func():
+		GState.player_ctrl.toggle_car_radio_outside()
 		_render_radio())
-	top_row.add_child(_radio_portable_btn)
+	top_row.add_child(_radio_car_out_btn)
 
 	_radio_list = VBoxContainer.new()
 	_radio_list.add_theme_constant_override("separation", 6)
@@ -723,10 +724,10 @@ func _build_radio_modal() -> void:
 			_radio_err.text = str(res["err"]); _radio_err.visible = true; return
 		_radio_err.visible = false
 		_radio_in_name.text = ""; _radio_in_genre.text = ""; _radio_in_url.text = ""
-		var pl: Variant = GState.G["player"]
-		if pl != null and pl["car"] == null:
-			GState.audio.AU["portable"] = true
-		GState.audio.set_station(int(res["index"]), true)
+		if GState.audio.can_control_radio():
+			GState.audio.set_station(int(res["index"]), true)
+		else:
+			toast("Rádio salva! Entre em um carro (ou saia de um carro de som) para ouvir", 2.8)
 		_render_radio())
 	vbox.add_child(b_add)
 
@@ -938,30 +939,36 @@ func _render_radio() -> void:
 	var lr: MiradorLiveRadio = GState.audio.live_radio
 	if lr == null: return
 	var cur: int = int(GState.audio.AU["station"])
+	var rc: Variant = GState.audio.active_radio_car()
+	var can_ctrl: bool = rc != null
 	if not bool(GState.audio.AU["on"]):
 		_radio_status.text = "Som do jogo está desligado (ative em Pausa → Som)"
+	elif not can_ctrl:
+		_radio_status.text = "A pé: entre em um veículo (ou saia de um carro de som) para controlar e ouvir o rádio"
 	elif cur > 0:
 		_radio_status.text = lr.status_text
 	elif lr.stations.size() == 1:
 		_radio_status.text = "Rádio desligado · Clique abaixo para sintonizar (tecla R liga/desliga)"
 	else:
 		_radio_status.text = "Rádio desligado · Escolha uma das %d estações (tecla R troca rápido)" % lr.stations.size()
-	_radio_portable_btn.text = "A pé: " + ("ligado" if bool(GState.audio.AU.get("portable", false)) else "desligado")
+	if _radio_car_out_btn != null:
+		_radio_car_out_btn.text = "Som fora (carro de som · K): " + ("ligado" if bool(GState.audio.AU.get("keepCarRadio", true)) else "desligado")
 	_clear_box(_radio_list)
 	for i in range(lr.stations.size()):
 		var idx: int = i + 1
 		var s: Dictionary = lr.stations[i]
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 6)
-		var is_on: bool = cur == idx
+		var is_on: bool = can_ctrl and cur == idx
 		var lbl: String = ("▶ " if is_on else "") + str(idx) + ". " + str(s["name"]) + " · " + str(s["genre"])
 		var b := _make_btn(lbl, is_on, 12)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
 			GState.audio.init_audio()
-			var pl: Variant = GState.G["player"]
-			if pl != null and pl["car"] == null:
-				GState.audio.AU["portable"] = true
+			if not GState.audio.can_control_radio():
+				toast("Entre em um veículo (ou saia de um carro de som) para tocar o rádio", 2.5)
+				_render_radio()
+				return
 			GState.audio.set_station(idx, true)
 			_render_radio())
 		hb.add_child(b)
@@ -1125,6 +1132,7 @@ func _show_help() -> void:
 		["E / F / Enter", "Entrar ou sair de veículos · Comprar lanche na Máquina de Comida (R$ 15 → +45 vida e fôlego)."],
 		["L", "Ligar ou desligar o farol dianteiro do carro."],
 		["H", "Buzinar (pedestres à frente abrem caminho)."],
+		["K", "Manter ou desligar o som do carro tocando do lado de fora ao sair."],
 		["V", "Alternar modo de câmera (Terceira Pessoa · Distante · Próxima/Capô · Aérea)."],
 		["Botão Dir. / C", "Focar a câmera em um NPC ou objeto próximo (Tab troca de alvo, C/Botão Dir. solta)."],
 		["Q", "Trocar de arma equipada."],
@@ -1203,7 +1211,7 @@ func update_ui(dt: float) -> void:
 		if _zone_timer <= 0.0: _zone_lbl.visible = false
 	if _radio_modal != null and _radio_modal.visible and GState.audio.live_radio != null:
 		var cur: int = int(GState.audio.AU["station"])
-		if cur > 0:
+		if cur > 0 and GState.audio.can_control_radio():
 			_radio_status.text = GState.audio.live_radio.status_text
 	if hud != null: hud.queue_redraw()
 	_update_buttons()
@@ -1217,7 +1225,7 @@ func _update_buttons() -> void:
 	_last_btn_state = st
 	_btn_enter.text = "SAIR" if in_car else "ENTRAR"
 	_btn_alt.text = "FREIO" if in_car else "CORRER"
-	_btn_radio.visible = in_car
+	_btn_radio.visible = GState.audio.can_control_radio()
 	_btn_fire.text = "SOCAR" if (pl["weapon"] == "fists" and not in_car) else "ATIRAR"
 	var wnames: Dictionary = {"fists": "PUNHO", "pistol": "PISTOLA", "smg": "SMG", "shotgun": "ESCOPETA", "rifle": "FUZIL", "sniper": "PRECISÃO", "rpg": "RPG"}
 	_btn_weap.text = str(wnames.get(pl["weapon"], "ARMA"))

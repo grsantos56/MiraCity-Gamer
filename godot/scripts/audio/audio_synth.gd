@@ -7,10 +7,10 @@ extends Node
 ## - 3 estações de rádio sintetizadas em 8 compassos (Sol FM, Neon 89, Batida Porto) + paredão (SOM_R=520)
 
 const SR: int = 22050
-const SOM_R: float = 520.0
+const SOM_R: float = 560.0
 const STATIONS: Array = ["Rádio desligado", "Sol FM · tropical", "Neon 89 · synthwave", "Batida Porto · funk"]
 
-var AU: Dictionary = {"on": true, "station": 0, "play": 0, "portable": false}
+var AU: Dictionary = {"on": true, "station": 0, "play": 0, "portable": false, "keepCarRadio": true}
 var live_radio: MiradorLiveRadio = null
 
 var _sfx_cache: Dictionary = {}
@@ -25,6 +25,11 @@ var _music_streams: Array = [null, null, null, null]
 var _music_ready: Array = [true, false, false, false]
 var _music_thread: Thread = null
 var _thread_stop: bool = false
+
+var _sound_truck_player: AudioStreamPlayer = null
+var _truck_streams: Array = []
+var _truck_idx: int = -1
+var _truck_gain: float = 0.0
 
 var _siren_phase: float = 0.0
 var _eng_freq: float = 50.0
@@ -70,7 +75,13 @@ func init_audio() -> void:
 		mp.volume_db = -80.0
 		add_child(mp)
 		_music_players[s] = mp
-	# Rádio online real (estilo ETS2 com 10 estações públicas + streams customizados)
+	# Player dedicado para músicas reais da pasta res://sound_truck/ (carros de som NPC na rua)
+	_sound_truck_player = AudioStreamPlayer.new()
+	_sound_truck_player.bus = "Music"
+	_sound_truck_player.volume_db = -80.0
+	add_child(_sound_truck_player)
+	_load_sound_truck_tracks()
+	# Rádio online real (estilo ETS2 com estações públicas + streams customizados)
 	live_radio = MiradorLiveRadio.new()
 	add_child(live_radio)
 	if int(AU["station"]) > 0:
@@ -80,6 +91,67 @@ func init_audio() -> void:
 		_get_sfx(k)
 	_music_thread = Thread.new()
 	_music_thread.start(_bake_radios_thread)
+
+func _load_audio_file(full_path: String) -> AudioStream:
+	var low: String = full_path.to_lower()
+	if low.ends_with(".mp3"):
+		if FileAccess.file_exists(full_path):
+			var raw: PackedByteArray = FileAccess.get_file_as_bytes(full_path)
+			if not raw.is_empty():
+				var mp3 := AudioStreamMP3.new()
+				mp3.data = raw
+				mp3.loop = true
+				return mp3
+		if ResourceLoader.exists(full_path):
+			var res: Variant = ResourceLoader.load(full_path)
+			if res is AudioStreamMP3:
+				res.loop = true
+				return res
+	elif low.ends_with(".ogg"):
+		if ResourceLoader.exists(full_path):
+			var res: Variant = ResourceLoader.load(full_path)
+			if res is AudioStreamOggVorbis:
+				res.loop = true
+				return res
+		if FileAccess.file_exists(full_path):
+			var ogg: Variant = AudioStreamOggVorbis.load_from_file(full_path)
+			if ogg is AudioStreamOggVorbis:
+				ogg.loop = true
+				return ogg
+	elif low.ends_with(".wav"):
+		if ResourceLoader.exists(full_path):
+			var res: Variant = ResourceLoader.load(full_path)
+			if res is AudioStreamWAV:
+				res.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				return res
+	return null
+
+func _load_sound_truck_tracks() -> void:
+	_truck_streams.clear()
+	var seen: Dictionary = {}
+	var candidates: Array = []
+	var dir: DirAccess = DirAccess.open("res://sound_truck")
+	if dir != null:
+		dir.list_dir_begin()
+		var fname: String = dir.get_next()
+		while not fname.is_empty():
+			if not dir.current_is_dir() and not fname.begins_with("."):
+				var clean: String = fname
+				if clean.ends_with(".import"):
+					clean = clean.substr(0, clean.length() - 7)
+				var low: String = clean.to_lower()
+				if (low.ends_with(".mp3") or low.ends_with(".ogg") or low.ends_with(".wav")) and not seen.has(clean):
+					seen[clean] = true
+					candidates.append("res://sound_truck/" + clean)
+			fname = dir.get_next()
+		dir.list_dir_end()
+	candidates.sort()
+	if candidates.is_empty():
+		candidates.append("res://sound_truck/musica.mp3")
+	for p in candidates:
+		var st: AudioStream = _load_audio_file(str(p))
+		if st != null:
+			_truck_streams.append(st)
 
 func _setup_buses() -> void:
 	if AudioServer.get_bus_index("SFX") < 0:
@@ -130,22 +202,66 @@ func station_name(idx: int) -> String:
 		return live_radio.station_label(idx)
 	return str(STATIONS[clampi(idx, 0, STATIONS.size() - 1)])
 
+func active_radio_car() -> Variant:
+	var G: Dictionary = GState.G
+	var pl: Variant = G["player"]
+	if pl == null:
+		return null
+	if pl["car"] != null:
+		return pl["car"]
+	var sc: Variant = pl.get("somControlCar", null)
+	if sc == null:
+		return null
+	if sc["dead"] or not G["cars"].has(sc) or int(sc["spec"].get("som", 0)) <= 0 or sc["driver"] != null:
+		if sc is Dictionary:
+			sc["keepRadio"] = false
+			sc["radioSt"] = 0
+		pl["somControlCar"] = null
+		return null
+	var d: float = GMath.dist(float(pl["x"]), float(pl["y"]), float(sc["x"]), float(sc["y"]))
+	if d > SOM_R:
+		# Afastou-se do carro de som: perde o controle a pé e precisa entrar e sair de novo para controlar
+		sc["keepRadio"] = false
+		sc["radioSt"] = 0
+		sc["mudo"] = true
+		pl["somControlCar"] = null
+		return null
+	return sc
+
+func can_control_radio() -> bool:
+	return active_radio_car() != null
+
 func set_station(idx: int, show_toast: bool = true) -> void:
 	var n: int = station_count()
 	AU["station"] = clampi(idx, 0, n - 1)
+	AU["portable"] = false
+	var rc: Variant = active_radio_car()
+	if rc != null:
+		rc["playerOwnedRadio"] = true
+		rc["radioSt"] = int(AU["station"])
+		if int(rc["spec"].get("som", 0)) > 0:
+			rc["mudo"] = int(AU["station"]) == 0
+			var pl: Variant = GState.G["player"]
+			if pl != null and pl["car"] == null:
+				rc["keepRadio"] = int(AU["station"]) > 0
 	if live_radio != null:
-		live_radio.select_station(int(AU["station"]))
+		if rc != null:
+			live_radio.select_station(int(AU["station"]))
+		else:
+			live_radio.select_station(0)
 	if show_toast and GState.ui != null:
 		GState.ui.toast("Rádio: " + station_name(int(AU["station"])), 2.8)
 	if GState.save_mgr != null and GState.G["mode"] == "play":
 		GState.save_mgr.save_game()
 
 func next_station() -> void:
+	var rc: Variant = active_radio_car()
+	if rc == null:
+		if GState.ui != null:
+			GState.ui.toast("Entre em um veículo (ou saia de um carro de som) para controlar o rádio", 2.4)
+		return
 	var n: int = station_count()
 	var nxt: int = (int(AU["station"]) + 1) % n
-	var pl: Variant = GState.G["player"]
-	if nxt > 0 and pl != null and pl["car"] == null:
-		AU["portable"] = true
 	set_station(nxt, true)
 
 func sfx(name: String, x: float = 0.0, y: float = 0.0, vol: float = 1.0) -> void:
@@ -203,40 +319,87 @@ func audio_update(dt: float) -> void:
 	_siren_player.pitch_scale = clampf(sf / 700.0, 0.5, 2.0)
 	_siren_player.volume_db = linear_to_db(_siren_gain) if _siren_gain > 0.0005 else -80.0
 
-	# Rádio real dentro do carro (ou portátil se ativado no menu); na rua, paredão de som do carro mais próximo
-	if c != null and c["spec"].get("som", 0) > 0:
-		c["mudo"] = int(AU["station"]) == 0
+	# Canal 1 (Rádio real) e Canal 2 (Carro de som NPC da pasta sound_truck/) funcionam de forma independente e simultânea:
+	# - Rádio NUNCA toca a pé, EXCETO se o protagonista saiu de um carro de som e continua dentro do alcance SOM_R.
+	# - Se o protagonista se afastar além de SOM_R do carro de som, o vínculo de controle a pé é encerrado.
+	# - Carros de som NPC na rua tocam exclusivamente a pasta sound_truck/ (mesmo enquanto o jogador ouve rádio no próprio carro).
+	AU["portable"] = false
+	var rc: Variant = active_radio_car()
+	if c != null:
+		c["playerOwnedRadio"] = true
+		c["radioSt"] = int(AU["station"])
+		if int(c["spec"].get("som", 0)) > 0:
+			c["mudo"] = int(AU["station"]) == 0
 	var mv: float = 0.0
 	var live_vol: float = 0.0
+	var truck_vol: float = 0.0
+	var truck_want_idx: int = -1
 	var play_st: int = 0
 	var radio_open: bool = GState.ui != null and GState.ui.radio_is_open()
-	var use_live: bool = live_radio != null and int(AU["station"]) > 0
-	if (not paused or radio_open) and on:
-		if (c != null or bool(AU.get("portable", false)) or radio_open) and int(AU["station"]) > 0:
-			var base_v: float = 1.0 if (c != null and c["spec"].get("som", 0) > 0) else 0.85
-			if use_live:
-				if live_radio.current_index != int(AU["station"]):
-					live_radio.select_station(int(AU["station"]))
+	var n_saved: int = live_radio.stations.size() if live_radio != null else 0
+
+	# Canal 1: Rádio real (somente dentro de veículo OU no carro de som que o jogador acabou de sair e ainda está perto)
+	if (not paused or (radio_open and rc != null)) and on and rc != null:
+		var is_inside: bool = (c != null)
+		var st_wanted: int = int(AU["station"]) if is_inside else (int(rc.get("radioSt", 0)) if bool(rc.get("keepRadio", false)) else 0)
+		if st_wanted > 0:
+			var base_v: float = 1.0 if int(rc["spec"].get("som", 0)) > 0 else 0.85
+			if not is_inside and pl != null:
+				var d_rc: float = GMath.dist(float(rc["x"]), float(rc["y"]), float(pl["x"]), float(pl["y"]))
+				var att_rc: float = clampf(1.0 - d_rc / SOM_R, 0.0, 1.0)
+				base_v = 1.05 * pow(att_rc, 1.35)
+			if live_radio != null and n_saved > 0:
+				var want_st: int = clampi(st_wanted, 1, n_saved)
+				if live_radio.current_index != want_st:
+					live_radio.select_station(want_st)
 				live_vol = base_v
-				# Fallback automático para rádio sintetizada se a stream real falhar/offline
 				if not live_radio.is_streaming_ok and live_radio.status_text.begins_with("Sem sinal"):
-					play_st = ((int(AU["station"]) - 1) % 3) + 1
+					play_st = ((want_st - 1) % 3) + 1
 					mv = base_v * 0.65
 			else:
-				play_st = ((int(AU["station"]) - 1) % 3) + 1
+				play_st = ((st_wanted - 1) % 3) + 1
 				mv = base_v
-		elif not paused:
-			var best_car: Variant = null; var bd: float = SOM_R
-			for k in G["cars"]:
-				if k["spec"].get("som", 0) > 0 and not k["dead"] and not k.get("mudo", false) and k != c:
-					var d: float = GMath.dist(k["x"], k["y"], G["cam"]["x"], G["cam"]["y"])
-					if d < bd: bd = d; best_car = k
-			if best_car != null:
-				play_st = int(best_car["spec"]["som"])
-				var att: float = 1.0 - bd / SOM_R
-				mv = 0.5 * att * att * (0.5 if c != null else 1.0)
+
+	# Canal 2: Carros de som NPC na rua -> música da pasta res://sound_truck/ (simultâneo com a rádio do carro!)
+	if not paused and on:
+		var best_truck: Variant = null; var bd: float = SOM_R
+		var ref_ent: Variant = c if c != null else pl
+		var px_ref: float = float(ref_ent["x"]) if ref_ent != null else float(G["cam"]["x"])
+		var py_ref: float = float(ref_ent["y"]) if ref_ent != null else float(G["cam"]["y"])
+		for k in G["cars"]:
+			if k["dead"] or k == c or k == rc: continue
+			if int(k["spec"].get("som", 0)) <= 0: continue
+			if bool(k.get("playerOwnedRadio", false)) or bool(k.get("mudo", false)): continue
+			var d: float = GMath.dist(float(k["x"]), float(k["y"]), px_ref, py_ref)
+			if d < bd:
+				bd = d; best_truck = k
+		if best_truck != null:
+			var att: float = clampf(1.0 - bd / SOM_R, 0.0, 1.0)
+			var gain: float = 1.05 * pow(att, 1.35)
+			if not _truck_streams.is_empty():
+				truck_want_idx = int(best_truck["id"]) % _truck_streams.size()
+				truck_vol = gain
+			elif play_st == 0:
+				play_st = int(best_truck["spec"].get("som", 1))
+				mv = gain * 0.65
+
 	if live_radio != null:
 		live_radio.update_radio(dt, live_vol)
+	# Atualiza player da pasta sound_truck/
+	_truck_gain = lerpf(_truck_gain, truck_vol, minf(1.0, dt / 0.14))
+	if _sound_truck_player != null:
+		if truck_want_idx >= 0 and truck_want_idx < _truck_streams.size() and truck_want_idx != _truck_idx:
+			_truck_idx = truck_want_idx
+			_sound_truck_player.stream = _truck_streams[_truck_idx]
+		if _truck_gain > 0.002 and _sound_truck_player.stream != null:
+			if not _sound_truck_player.playing:
+				_sound_truck_player.play()
+			_sound_truck_player.volume_db = linear_to_db(clampf(_truck_gain, 0.001, 1.25))
+		else:
+			if _sound_truck_player.playing:
+				_sound_truck_player.volume_db = -80.0
+				if _truck_gain <= 0.001:
+					_sound_truck_player.stop()
 	AU["play"] = play_st
 	_music_gain = lerpf(_music_gain, mv, minf(1.0, dt / 0.25))
 	for s in range(1, 4):

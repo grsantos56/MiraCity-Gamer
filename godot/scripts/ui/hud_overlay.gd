@@ -140,9 +140,12 @@ func _draw() -> void:
 	if pl["car"] != null:
 		var hl_txt: String = "Farol ON" if GState.renderer.car_hl_on(pl["car"], GState.night_k()) else "Farol OFF"
 		_hud_text(str(int(round(pl["car"]["speed"] * 0.36))) + " km/h · " + str(pl["car"]["spec"]["name"]), rx, safe_t + 86.0, 12, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_RIGHT)
-		_hud_text("[L] " + hl_txt + " · [H] Buzina · [V] Câmera", rx, safe_t + 104.0, 11, Color(1, 1, 1, 0.78), HORIZONTAL_ALIGNMENT_RIGHT)
+		var car_hint: String = ("[L] " + hl_txt + " · [H] Buzina · [K] Som fora · [V] Câmera") if int(pl["car"]["spec"].get("som", 0)) > 0 else ("[L] " + hl_txt + " · [H] Buzina · [V] Câmera")
+		_hud_text(car_hint, rx, safe_t + 104.0, 11, Color(1, 1, 1, 0.78), HORIZONTAL_ALIGNMENT_RIGHT)
 		if pl["car"]["burn"] > 0.0 and int(G["clock"] * 5.0) % 2 == 1:
 			_hud_text("CARRO PEGANDO FOGO! SAIA!", VW * 0.5, VH * 0.25, 18, Color("#ff6b3d"), HORIZONTAL_ALIGNMENT_CENTER)
+	elif GState.audio != null and GState.audio.can_control_radio():
+		_hud_text("Carro de som: [R] Rádio · [O] Lista · [K] Ligar/Desligar", rx, safe_t + 86.0, 11, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_RIGHT)
 	else:
 		var vm: Variant = GState.player_ctrl.nearest_vending(42.0)
 		if vm != null:

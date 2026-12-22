@@ -114,7 +114,7 @@ func reset_runtime() -> void:
 	var P: Dictionary = GState.world.PLACES["safe"]
 	var sp: Dictionary = GState.world.spawn_spot(P)
 	var pl: Dictionary = GState.make_ped("player", sp["x"], sp["y"], {"shirt": "#ff4f6d", "hair": "#1b1b1b", "skin": "#c68642", "hp": 100.0, "a": sp["a"]})
-	pl["ammo"] = {}; pl["weapon"] = "fists"; pl["fireCd"] = 0.0; pl["aimT"] = 0.0; pl["lastCar"] = null
+	pl["ammo"] = {}; pl["weapon"] = "fists"; pl["fireCd"] = 0.0; pl["aimT"] = 0.0; pl["lastCar"] = null; pl["somControlCar"] = null
 	G["player"] = pl
 	G["cam"]["x"] = pl["x"]; G["cam"]["y"] = pl["y"]
 	var cam: Dictionary = GState.renderer.CAM
@@ -127,14 +127,37 @@ func reset_runtime() -> void:
 	GState.jobs.place_tapes()
 	G["jobCar"] = null; G["jobSess"] = null
 
-	for _i in range(18): GState.combat.spawn_traffic(true)
-	for _i in range(28): GState.combat.spawn_ped(true)
-	for _i in range(9): GState.combat.spawn_parked(true)
+	for _i in range(12): GState.combat.spawn_traffic(true)
+	for _i in range(24): GState.combat.spawn_ped(true)
+	for _i in range(5): GState.combat.spawn_parked(true)
 
-	# Um carro estacionado bem na frente de casa
-	var s: Dictionary = MiradorCast.lane_near(P["x"], P["y"], 0.0)
-	var c: Dictionary = GState.make_car("uno", s["x"], s["y"], s["a"], {"color": "#14b8c4"})
-	c["parked"] = true
+	# Um carro estacionado no acostamento em frente de casa (fora da faixa para não trancar o trânsito)
+	var wrld: Variant = GState.world
+	var nr: Variant = wrld.nearest_road(P["x"], P["y"], 420.0, func(e): return e["main"])
+	var home_car: Variant = null
+	if nr != null:
+		var he: Dictionary = wrld.RG["edges"][int(nr["e"])]
+		var hdx: float = float(nr["dir"][0]); var hdy: float = float(nr["dir"][1])
+		var h_off: float = float(he["hw"]) + 11.5
+		for side in [1.0, -1.0]:
+			var hx: float = float(nr["x"]) - hdy * side * h_off
+			var hy: float = float(nr["y"]) + hdx * side * h_off
+			var hang: float = atan2(hdy, hdx) + (0.0 if side > 0.0 else PI)
+			var test_c: Dictionary = GState.make_car("uno", hx, hy, hang, {"color": "#14b8c4"})
+			test_c["parked"] = true
+			var bad_spot: bool = false
+			for cc in GState.vehicles.car_circles(test_c):
+				var qp: Vector2 = GState.collision.circle_push(cc[0], cc[1], test_c["spec"]["wid"] * 0.5)
+				if qp.x != 0.0 or qp.y != 0.0:
+					bad_spot = true; break
+			if not bad_spot:
+				home_car = test_c
+				break
+			GState.remove_ent(G["cars"], test_c)
+	if home_car == null:
+		var s: Dictionary = MiradorCast.lane_near(P["x"], P["y"], 40.0)
+		var c: Dictionary = GState.make_car("uno", s["x"], s["y"], s["a"], {"color": "#14b8c4"})
+		c["parked"] = true
 	G["lastDist"] = ""; G["fade"] = 1.0
 
 func new_game() -> void:
@@ -216,6 +239,7 @@ func respawn() -> void:
 	var pl: Dictionary = G["player"]
 	if pl["car"] != null:
 		pl["car"]["driver"] = null; pl["car"]["ai"] = {"mode": "parked"}; pl["car"] = null
+	pl["somControlCar"] = null
 	var P: Dictionary = GState.world.PLACES["pol" if busted else "hosp"]
 	pl["alive"] = true; pl["hp"] = 100.0; pl["armor"] = 0.0; pl["stam"] = 100.0; pl["stamTired"] = false
 	pl["enterAnim"] = null; pl["exitAnim"] = null; pl["_carPose"] = null; pl["_animY"] = 0.0; pl["_animSc"] = 1.0
@@ -304,6 +328,19 @@ func _update_sim(dt: float) -> void:
 	GState.combat.manage_spawns(dt)
 	GState.missions.update_mission(dt)
 	GState.missions.check_triggers()
+	# Remove automaticamente o ponto marcado no mapa ao chegar no destino
+	if G["waypoint"] != null:
+		var pl_wp: Dictionary = G["player"]
+		var f_wp: Dictionary = pl_wp["car"] if pl_wp["car"] != null else pl_wp
+		var wp: Dictionary = G["waypoint"]
+		var wp_r: float = maxf(50.0, float(wp.get("r", 34.0)) + (18.0 if pl_wp["car"] != null else 8.0))
+		if GMath.dist2(float(f_wp["x"]), float(f_wp["y"]), float(wp["x"]), float(wp["y"])) <= wp_r * wp_r:
+			var wp_lbl: String = str(wp.get("label", ""))
+			G["waypoint"] = null
+			GState.hud.wp_path = null
+			GState.hud.refresh_routes()
+			GState.audio.sfx("beep", f_wp["x"], f_wp["y"], 0.7)
+			GState.ui.toast("Você chegou" + (": " + wp_lbl if not wp_lbl.is_empty() else " ao destino!"), 2.4)
 	GState.hud.update_gps(dt)
 
 	G["aimT"] = float(G.get("aimT", 0.0)) - dt

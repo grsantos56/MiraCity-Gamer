@@ -185,10 +185,34 @@ func honk_horn() -> void:
 		if not p["alive"] or p["car"] != null or p == pl or p["pk"] != "civ": continue
 		var dx: float = p["x"] - c["x"]; var dy: float = p["y"] - c["y"]
 		var d2: float = dx * dx + dy * dy
-		if d2 < 220.0 * 220.0 and (dx * fx + dy * fy) > 10.0:
+		if d2 < 200.0 * 200.0 and (dx * fx + dy * fy) > 10.0:
 			var side: float = 1.0 if (-fy * dx + fx * dy) >= 0.0 else -1.0
-			p["kx"] = -fy * side * 85.0
-			p["ky"] = fx * side * 85.0
+			var sx: float = -fy * side; var sy: float = fx * side
+			if not GState.world.solid_at(p["x"] + sx * 16.0, p["y"] + sy * 16.0):
+				p["kx"] = sx * 38.0; p["ky"] = sy * 38.0
+
+func toggle_car_radio_outside() -> void:
+	var pl: Dictionary = GState.G["player"]
+	var rc: Variant = GState.audio.active_radio_car()
+	if rc == null or int(rc["spec"].get("som", 0)) <= 0:
+		GState.ui.toast("Som fora do carro só funciona em carros de som (entre e saia de um carro de som)", 2.5)
+		return
+	var cur_keep: bool = not bool(GState.audio.AU.get("keepCarRadio", true))
+	GState.audio.AU["keepCarRadio"] = cur_keep
+	rc["playerOwnedRadio"] = true
+	rc["keepRadio"] = cur_keep
+	if cur_keep:
+		var st: int = int(GState.audio.AU["station"])
+		if st <= 0:
+			st = 1
+			GState.audio.AU["station"] = st
+		rc["radioSt"] = st
+		rc["mudo"] = false
+	else:
+		rc["radioSt"] = 0
+		rc["mudo"] = true
+	GState.audio.sfx("click", pl["x"], pl["y"], 0.6)
+	GState.ui.toast("Som do carro de som fora: " + ("ligado" if cur_keep else "desligado"), 2.2)
 
 func try_enter_exit() -> void:
 	var G: Dictionary = GState.G
@@ -269,16 +293,21 @@ func enter_car(c: Dictionary, silent: bool = false, from_anim: bool = false) -> 
 		GState.ui.toast("Esse carro está pegando fogo!"); return
 	_jack_driver(c, pl)
 	c["driver"] = pl; pl["car"] = c; c["ai"] = {"mode": "player"}; c["parked"] = false; c["siren"] = false; c["hold"] = false
+	c["playerOwnedRadio"] = true
+	pl["somControlCar"] = null
 	pl["lastCar"] = c; pl["vx"] = 0.0; pl["vy"] = 0.0
 	if not silent and not from_anim:
 		GState.audio.sfx("door", c["x"], c["y"], 1.0)
 	if not G["radioSet"]:
 		G["radioSet"] = true
 		GState.audio.set_station(1, false)
-	if c["spec"].get("som", 0) and int(GState.audio.AU["station"]) == 0:
-		GState.audio.set_station(int(c["spec"]["som"]), false)
+	elif int(c.get("radioSt", 0)) > 0:
+		GState.audio.set_station(int(c["radioSt"]), false)
+	if int(c["spec"].get("som", 0)) > 0 and int(GState.audio.AU["station"]) == 0:
+		GState.audio.set_station(1, false)
 	if int(GState.audio.AU["station"]) > 0 and not silent:
-		GState.ui.toast("Rádio: " + GState.audio.station_name(int(GState.audio.AU["station"])) + "  (R troca · O lista)", 2.8)
+		var extra_hint: String = " · K som fora" if int(c["spec"].get("som", 0)) > 0 else ""
+		GState.ui.toast("Rádio: " + GState.audio.station_name(int(GState.audio.AU["station"])) + "  (R troca · O lista" + extra_hint + ")", 2.8)
 
 func exit_car(silent: bool = false) -> void:
 	var pl: Dictionary = GState.G["player"]
@@ -297,7 +326,21 @@ func exit_car(silent: bool = false) -> void:
 			ox = ab[0]; oy = ab[1]; side = ab[2]; break
 	var to_x: float = c["x"] + ox; var to_y: float = c["y"] + oy
 	var from_x: float = lerpf(c["x"], to_x, 0.35); var from_y: float = lerpf(c["y"], to_y, 0.35)
-	pl["car"] = null; c["driver"] = null; c["ai"] = {"mode": "parked"}; c["lastDriver"] = pl
+	pl["car"] = null; c["driver"] = null; c["ai"] = {"mode": "parked"}; c["lastDriver"] = pl; c["playerOwnedRadio"] = true
+	var is_som: bool = int(c["spec"].get("som", 0)) > 0
+	var st_now: int = int(GState.audio.AU["station"])
+	if is_som:
+		# Saiu de um carro de som: pode controlar o rádio a pé enquanto ficar próximo
+		pl["somControlCar"] = c
+		var keep_snd: bool = st_now > 0 and bool(GState.audio.AU.get("keepCarRadio", true))
+		if keep_snd:
+			c["keepRadio"] = true; c["radioSt"] = st_now; c["mudo"] = false
+		else:
+			c["keepRadio"] = false; c["radioSt"] = 0; c["mudo"] = true
+	else:
+		# Saiu de veículo comum: nunca deixa rádio ligado a pé
+		pl["somControlCar"] = null
+		c["keepRadio"] = false; c["radioSt"] = 0; c["mudo"] = true
 	c["throttle"] = 0.0; c["steer"] = 0.0; c["hb"] = false
 	pl["kx"] = 0.0; pl["ky"] = 0.0; pl["a"] = c["a"]
 	if silent:
