@@ -17,7 +17,7 @@ void fragment() {
 		d.b = d.g;
 		float m = dot(texture(g_det, UV.yx * 5.0).rgb, vec3(5.4, 11.0, 0.0)) * 1.07;
 		d = mix(vec3(dot(d, vec3(0.4, 0.6, 0.0))), d, 0.4) * mix(1.0, m, 0.3);
-		base *= mix(vec3(1.0), clamp(d, 0.55, 1.25), w * gf);
+		base *= mix(vec3(1.0), clamp(d, 0.55, 1.08), w * gf);
 	}
 	ALBEDO = base;
 	ROUGHNESS = 1.0;

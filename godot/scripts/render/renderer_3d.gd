@@ -1337,13 +1337,6 @@ func _sync_overlays() -> void:
 			if l_q.size() >= 500: break
 			if absf(l["x"] - fx) > 850.0 or absf(l["y"] - fz) > 850.0: continue
 			l_q.append([l["x"], l["y"], 108.0, 0.0, 0.0, 108.0, wc, false])
-		var wrld: Variant = GState.world
-		for o in wrld.RG["tlights"]:
-			if l_q.size() >= 500: break
-			if absf(o["x"] - fx) > 700.0 or absf(o["y"] - fz) > 700.0: continue
-			var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
-			var col: Color = Color(0.08 * n, 0.45 * n, 0.14 * n, 1.0) if st == "green" else (Color(0.48 * n, 0.36 * n, 0.05 * n, 1.0) if st == "yellow" else Color(0.48 * n, 0.06 * n, 0.05 * n, 1.0))
-			l_q.append([o["x"], o["y"], 28.0, 0.0, 0.0, 28.0, col, false])
 		var beam := Color(0.52 * n, 0.46 * n, 0.3 * n, 1.0)
 		var wash := Color(0.22 * n, 0.2 * n, 0.14 * n, 1.0)
 		var s_on: bool = (int(G["clock"] * 6.0) % 2) == 0

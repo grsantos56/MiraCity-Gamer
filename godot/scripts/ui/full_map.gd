@@ -308,7 +308,7 @@ func _draw() -> void:
 		var edges: Array = wrld.RG["edges"]
 		for ei in wrld.edges_near(float(MV["cx"]), float(MV["cy"]), r):
 			var e: Dictionary = edges[ei]
-			var col: Color = Color("#c9a06a") if e["s"] == 2 else (Color("#f4efe3") if e["c"] <= 2 else Color("#ddd8d0"))
+			var col: Color = Color("#b88454") if e["s"] == 2 else (Color("#3b3f47") if e["c"] <= 2 else Color("#4e535d"))
 			var lw: float = maxf(1.6, float(e["w"]) * s * 0.55)
 			var poly := PackedVector2Array()
 			for p in e["pts"]: poly.append(map_p(p[0], p[1]))

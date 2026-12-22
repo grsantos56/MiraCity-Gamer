@@ -26,15 +26,15 @@ var _map_canvas: _MapCanvas = null
 var _pat_tex: Dictionary = {}
 
 const TILE_RGB: Dictionary = {
-	0: Color8(112, 116, 52),   # TG
-	1: Color8(104, 98, 90),    # TR
-	2: Color8(150, 144, 134),  # TS
+	0: Color8(102, 112, 48),   # TG (mato)
+	1: Color8(58, 62, 68),     # TR (asfalto)
+	2: Color8(136, 98, 64),    # TS (barro/acostamento)
 	3: Color8(74, 68, 68),     # TB
-	4: Color8(134, 82, 56),    # TSA
-	5: Color8(47, 127, 176),   # TW
-	6: Color8(92, 128, 52),    # TP
-	7: Color8(160, 153, 142),  # TPL
-	8: Color8(84, 98, 44),     # TF
+	4: Color8(134, 88, 56),    # TSA (estrada de barro)
+	5: Color8(47, 127, 176),   # TW (rio)
+	6: Color8(88, 122, 48),    # TP (mato/parque)
+	7: Color8(130, 96, 62),    # TPL (barro/pátio)
+	8: Color8(80, 96, 42),     # TF (mata)
 }
 
 func _exit_tree() -> void:
@@ -197,9 +197,7 @@ class _ChunkCanvas extends Node2D:
 
 		var tex_g: Texture2D = pat_tex.get("grama", null)
 		var tex_t: Texture2D = pat_tex.get("terra", null)
-		var tex_c: Texture2D = pat_tex.get("calcada", null)
 		var tex_a: Texture2D = pat_tex.get("asfalto", null)
-		var tex_p: Texture2D = pat_tex.get("paralelepipedo", null)
 
 		if tex_g != null:
 			_draw_tiled_rect(Rect2(x0, y0, CHP, CHP), tex_g, 110.0)
@@ -222,11 +220,10 @@ class _ChunkCanvas extends Node2D:
 						if h < 0.06:
 							draw_rect(Rect2(x + h * 200.0, y + 8.0, 3.0, 3.0), Color("#fff4a3"))
 					GMath.TPL:
-						if tex_c != null:
-							_draw_tiled_rect(Rect2(x, y, T, T), tex_c, 36.0)
+						if tex_t != null:
+							_draw_tiled_rect(Rect2(x, y, T, T), tex_t, 90.0)
 						else:
-							draw_rect(Rect2(x, y, T, T), Color("#b3aca0" if h < 0.5 else "#aea79b"))
-						draw_rect(Rect2(x, y, T, 1.0), Color(0, 0, 0, 0.05))
+							draw_rect(Rect2(x, y, T, T), Color("#9b6f47" if h < 0.5 else "#8f6540"))
 					GMath.TB:
 						draw_rect(Rect2(x, y, T, T), Color("#4a4444"))
 					GMath.TW:
@@ -260,33 +257,23 @@ class _ChunkCanvas extends Node2D:
 			else:
 				_stroke_pts(p["P"], 22.0, Color("#b48552"))
 
-		# acostamento de terra / calçadas
+		# acostamento de barro / terra batida (sem faixas brancas parecendo neve)
 		for e in L["edges"]:
-			if e["urban"]:
-				if tex_c != null:
-					_stroke_textured(e["pts"], e["w"] + 48.0, tex_c, 36.0)
-				else:
-					_stroke_pts(e["pts"], e["w"] + 48.0, Color("#c2bbae"))
-			elif e["s"] != 2:
+			if e["s"] != 2:
+				var shoulder_w: float = e["w"] + (24.0 if e["urban"] else 20.0)
 				if tex_t != null:
-					_stroke_textured(e["pts"], e["w"] + 26.0, tex_t, 90.0)
+					_stroke_textured(e["pts"], shoulder_w, tex_t, 90.0)
 				else:
-					_stroke_pts(e["pts"], e["w"] + 26.0, Color("#a88458"))
-		for e in L["edges"]:
-			if e["urban"]:
-				_stroke_pts(e["pts"], e["w"] + 8.0, Color("#8e877c"))
+					_stroke_pts(e["pts"], shoulder_w, Color("#9c7046"))
 
-		# pistas
+		# pistas: todas as ruas urbanas asfaltadas; estradas de terra em barro
 		for e in L["edges"]:
 			if e["s"] == 2:
 				if tex_t != null: _stroke_textured(e["pts"], e["w"], tex_t, 90.0)
-				else: _stroke_pts(e["pts"], e["w"], Color("#b8784b"))
-			elif e["s"] == 1:
-				if tex_p != null: _stroke_textured(e["pts"], e["w"], tex_p, 34.0)
-				else: _stroke_pts(e["pts"], e["w"], Color("#8e8a83"))
+				else: _stroke_pts(e["pts"], e["w"], Color("#a66b3f"))
 			else:
 				if tex_a != null: _stroke_textured(e["pts"], e["w"], tex_a, 70.0)
-				else: _stroke_pts(e["pts"], e["w"], Color("#3e4147"))
+				else: _stroke_pts(e["pts"], e["w"], Color("#3a3e45"))
 
 		# marcas na terra
 		for e in L["edges"]:
@@ -295,17 +282,15 @@ class _ChunkCanvas extends Node2D:
 				for sd in [-1.0, 1.0]:
 					_stroke_pts(GMath.offset_line(e["pts"], off * sd), 8.0, Color(90.0 / 255.0, 50.0 / 255.0, 25.0 / 255.0, 0.18))
 
-		# faixas centrais e bordas brancas
+		# faixas centrais discretas nas ruas asfaltadas
 		for e in L["edges"]:
-			if e["s"] != 0:
+			if e["s"] == 2:
 				continue
-			var col_c: Color = Color("#f2c94c") if e["c"] <= 1 else Color("#e8e3d6")
+			var col_c: Color = Color("#e0b83e") if e["c"] <= 1 else Color("#b8b2a2")
 			if e["c"] <= 1:
-				_stroke_pts(e["pts"], 4.0, col_c)
-			else:
-				_stroke_dashed(e["pts"], 4.0, col_c, 46.0, 56.0)
-			for sd in [-1.0, 1.0]:
-				_stroke_pts(GMath.offset_line(e["pts"], sd * (e["hw"] - 7.0)), 3.0, Color(1, 1, 1, 0.72))
+				_stroke_pts(e["pts"], 3.5, col_c)
+			elif e["c"] <= 3:
+				_stroke_dashed(e["pts"], 3.0, col_c, 42.0, 58.0)
 
 		# esconde pista pintada sob pontes
 		for b in L.get("bridges", []):
@@ -463,9 +448,9 @@ class _MapCanvas extends Node2D:
 		var T: float = GMath.T
 		var C: Dictionary = {
 			GMath.TP: Color("#5f9e46"),
-			GMath.TPL: Color("#9a958c"),
+			GMath.TPL: Color("#9b734c"),
 			GMath.TW: Color("#3a86c8"),
-			GMath.TS: Color("#a9a39a"),
+			GMath.TS: Color("#8f6f4d"),
 			GMath.TB: Color("#3a3340"),
 		}
 		var ty: int = 0
@@ -494,7 +479,7 @@ class _MapCanvas extends Node2D:
 			for p in e["pts"]:
 				pts.append(Vector2(p[0], p[1]))
 			if pts.size() >= 2:
-				var col: Color = Color("#b8875c") if e["s"] == 2 else (Color("#e8e2d0") if e["c"] <= 2 else Color("#cfcac0"))
+				var col: Color = Color("#b07d4f") if e["s"] == 2 else (Color("#3b3f47") if e["c"] <= 2 else Color("#4c515b"))
 				draw_polyline(pts, col, maxf(e["w"] * 1.3, 60.0), true)
 
 		for B in w.BRIDGES:
