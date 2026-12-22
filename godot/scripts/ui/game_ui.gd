@@ -76,6 +76,8 @@ var _end_stats: VBoxContainer = null
 var _map_modal: Control = null
 var _map_info: Label = null
 var _map_clear: Button = null
+var _map_legend: PanelContainer = null
+var _map_poi_list: VBoxContainer = null
 
 var _radio_modal: Control = null
 var _radio_status: Label = null
@@ -580,19 +582,69 @@ func _build_map_modal() -> void:
 	add_tool.call("+", func(): full_map.zoom_at(full_map.size.x * 0.5, full_map.size.y * 0.5, 1.28); GState.audio.sfx("click", 0.0, 0.0, 0.5))
 	add_tool.call("Eu", func(): full_map.focus_player(); GState.audio.sfx("click", 0.0, 0.0, 0.5))
 	add_tool.call("Cidade", func(): full_map.focus_city(); GState.audio.sfx("click", 0.0, 0.0, 0.5))
+	add_tool.call("Legenda", func():
+		_map_legend.visible = not _map_legend.visible
+		GState.audio.sfx("click", 0.0, 0.0, 0.5))
 	_map_clear = add_tool.call("Limpar", func(): full_map.clear_route())
 	add_tool.call("Fechar", func(): toggle_map())
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	vbox.add_child(body)
 
 	full_map = MiradorFullMap.new()
 	full_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	full_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	full_map.info_changed.connect(func(txt: String, has_wp: bool):
 		_map_info.text = txt; _map_clear.visible = has_wp)
-	vbox.add_child(full_map)
+	body.add_child(full_map)
 	GState.full_map = full_map
 
+	# Painel lateral interativo de Legenda + Pontos da Cidade
+	_map_legend = PanelContainer.new()
+	_map_legend.custom_minimum_size = Vector2(265, 0)
+	_map_legend.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_map_legend.add_theme_stylebox_override("panel", _style_box(Color("#150d2b"), Color(1, 1, 1, 0.16), 14, 1, 12))
+	body.add_child(_map_legend)
+
+	var leg_scroll := ScrollContainer.new()
+	leg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	leg_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_map_legend.add_child(leg_scroll)
+
+	var leg_v := VBoxContainer.new()
+	leg_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leg_v.add_theme_constant_override("separation", 6)
+	leg_scroll.add_child(leg_v)
+
+	var lh1 := Label.new(); lh1.text = "LEGENDA DO MAPA"
+	lh1.add_theme_font_size_override("font_size", 13); lh1.add_theme_color_override("font_color", COL_SUN)
+	leg_v.add_child(lh1)
+	for sw in [
+		[Color("#474d59"), "Rua Asfaltada"],
+		[Color("#b88454"), "Estrada de Barro"],
+		[Color("#48a64c"), "Praças e Parques"],
+		[Color("#2b88d8"), "Rio Itapecuru"],
+		[Color("#d98aff"), "Rota GPS Ativa"],
+	]:
+		var sh := HBoxContainer.new(); sh.add_theme_constant_override("separation", 8)
+		var cr := ColorRect.new(); cr.color = sw[0]; cr.custom_minimum_size = Vector2(22, 12); cr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var sl := Label.new(); sl.text = sw[1]; sl.add_theme_font_size_override("font_size", 12); sl.add_theme_color_override("font_color", Color(1, 1, 1, 0.88))
+		sh.add_child(cr); sh.add_child(sl); leg_v.add_child(sh)
+
+	var lh2 := Label.new(); lh2.text = "PONTOS DE MIRADOR (clique p/ ir)"
+	lh2.add_theme_font_size_override("font_size", 12); lh2.add_theme_color_override("font_color", COL_SEA)
+	leg_v.add_child(lh2)
+
+	_map_poi_list = VBoxContainer.new()
+	_map_poi_list.add_theme_constant_override("separation", 4)
+	leg_v.add_child(_map_poi_list)
+
 	var hint := Label.new()
-	hint.text = "Arraste para mover · pinça ou +/− para zoom · toque para marcar rota · WASD/setas pan"
+	hint.text = "Arraste para mover · roda do mouse ou +/− para zoom · clique no mapa ou na legenda para traçar rota GPS · M fecha"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
@@ -926,11 +978,46 @@ func _render_radio() -> void:
 func map_is_open() -> bool:
 	return _map_modal != null and _map_modal.visible
 
+func _populate_map_legend() -> void:
+	if _map_poi_list == null or full_map == null: return
+	_clear_box(_map_poi_list)
+	var seen: Dictionary = {}
+	for poi in full_map.get_city_pois():
+		var k: String = str(poi["key"])
+		if k == "vending": continue
+		var nm: String = str(poi["name"])
+		if seen.has(nm): continue
+		seen[nm] = true
+		var b := _make_btn("[" + str(poi["letter"]) + "]  " + nm, false, 9, Color(str(poi["color"])))
+		b.custom_minimum_size = Vector2(0, 32)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_font_size_override("font_size", 12)
+		var px: float = float(poi["x"]); var py: float = float(poi["y"])
+		b.pressed.connect(func(): full_map.focus_and_route(px, py, nm))
+		_map_poi_list.add_child(b)
+	# Atalho para a Máquina de Lanches mais próxima
+	var vms: Array = GState.G.get("vending", [])
+	if not vms.is_empty():
+		var pl: Dictionary = GState.G["player"]
+		var f: Dictionary = pl["car"] if pl["car"] != null else pl
+		var best_v: Dictionary = vms[0]; var bd: float = 1e15
+		for vm in vms:
+			var d: float = GMath.dist2(float(f["x"]), float(f["y"]), float(vm["x"]), float(vm["y"]))
+			if d < bd: bd = d; best_v = vm
+		var bv := _make_btn("[L]  Máquina de Lanches (+próxima)", false, 9, Color("#ff922b"))
+		bv.custom_minimum_size = Vector2(0, 32)
+		bv.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		bv.add_theme_font_size_override("font_size", 12)
+		var vx: float = float(best_v["x"]); var vy: float = float(best_v["y"])
+		bv.pressed.connect(func(): full_map.focus_and_route(vx, vy, str(best_v["name"])))
+		_map_poi_list.add_child(bv)
+
 func toggle_map() -> void:
 	if GState.G["mode"] != "play": return
 	if _map_modal.visible:
 		_map_modal.visible = false; GState.G["paused"] = false; return
 	close_modals(); GState.G["paused"] = true; GState.input_mgr.clear_held()
+	_populate_map_legend()
 	_map_modal.visible = true
 	hud.gps_t = 0.0; hud.update_gps(1.0)
 	full_map.focus_player()

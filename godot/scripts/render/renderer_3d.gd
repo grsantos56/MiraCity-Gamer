@@ -29,6 +29,9 @@ var water_mat: ShaderMaterial = null
 var rad_tex: ImageTexture = null
 var atlas_tex: ImageTexture = null
 var gdet_tex: ImageTexture = null
+var grama_tex: ImageTexture = null
+var terra_tex: ImageTexture = null
+var asfalto_tex: ImageTexture = null
 
 var chunk_idx: Dictionary = {}
 var g_chunks: Dictionary = {}
@@ -80,6 +83,9 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	rad_tex = GState.mesh_builder.make_rad_tex()
 	atlas_tex = GState.mesh_builder.make_atlas_tex()
 	gdet_tex = GData.get_tex("gramaHD", true)
+	grama_tex = GData.get_tex("grama", true)
+	terra_tex = GData.get_tex("terra", true)
+	asfalto_tex = GData.get_tex("asfalto", true)
 	_ground_shader = load("res://shaders/ground.gdshader")
 
 	# Câmera
@@ -261,6 +267,9 @@ func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _ground_shader if _ground_shader != null else load("res://shaders/ground.gdshader")
 	m.set_shader_parameter("albedo_tex", tex)
+	if grama_tex != null: m.set_shader_parameter("tex_grama", grama_tex)
+	if terra_tex != null: m.set_shader_parameter("tex_terra", terra_tex)
+	if asfalto_tex != null: m.set_shader_parameter("tex_asfalto", asfalto_tex)
 	if gdet_tex != null:
 		m.set_shader_parameter("g_det", gdet_tex)
 		m.set_shader_parameter("g_det_on", 1.0)
@@ -706,7 +715,7 @@ func _sync_night_lights() -> void:
 		for i in range(3):
 			var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
 			if j < 0: p.visible = false; continue
-			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.55 + 0.4 * n) * 8.0
+			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.35 + 0.25 * n) * 5.0
 			p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
 	# Farol dianteiro do protagonista posicionado À FRENTE do para-choque (não dentro do carro)
 	var c: Variant = GState.G["player"]["car"]
@@ -1332,18 +1341,6 @@ func _sync_overlays() -> void:
 	var l_q: Array = []
 	var n: float = GState.night_k()
 	if n > 0.02:
-		var wc := Color(0.48 * n, 0.4 * n, 0.22 * n, 1.0)
-		for l in lamps:
-			if l_q.size() >= 500: break
-			if absf(l["x"] - fx) > 850.0 or absf(l["y"] - fz) > 850.0: continue
-			l_q.append([l["x"], l["y"], 108.0, 0.0, 0.0, 108.0, wc, false])
-		var wrld: Variant = GState.world
-		for o in wrld.RG["tlights"]:
-			if l_q.size() >= 500: break
-			if absf(o["x"] - fx) > 700.0 or absf(o["y"] - fz) > 700.0: continue
-			var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
-			var col: Color = Color(0.08 * n, 0.45 * n, 0.14 * n, 1.0) if st == "green" else (Color(0.48 * n, 0.36 * n, 0.05 * n, 1.0) if st == "yellow" else Color(0.48 * n, 0.06 * n, 0.05 * n, 1.0))
-			l_q.append([o["x"], o["y"], 28.0, 0.0, 0.0, 28.0, col, false])
 		var beam := Color(0.52 * n, 0.46 * n, 0.3 * n, 1.0)
 		var wash := Color(0.22 * n, 0.2 * n, 0.14 * n, 1.0)
 		var s_on: bool = (int(G["clock"] * 6.0) % 2) == 0

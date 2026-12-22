@@ -99,7 +99,7 @@ func build_graph() -> void:
 		var a: int = int(e[0])
 		var b: int = int(e[1])
 		var c: int = int(e[2])
-		var s: int = int(e[3])
+		var s: int = 2 if int(e[3]) == 2 else 0 # todas as ruas urbanas asfaltadas; terra/barro permanece s=2
 		var n_idx: int = int(e[5])
 		var mid: Array = e[6]
 		var is_main: bool = bool(e[7])
