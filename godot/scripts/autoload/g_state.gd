@@ -209,7 +209,7 @@ func make_ped(kind: String, x: float, y: float, o: Dictionary = {}) -> Dictionar
 		"name": o.get("name", null), "id": uid,
 		"arrest": 0.0, "seeT": 0.0, "sees": false,
 		"laneOff": GMath.rnd(-9.0, 9.0),
-		"walkSpd": GMath.rnd(15.0, 22.0),
+		"walkSpd": GMath.rnd(20.0, 28.0),
 		"invuln": bool(o.get("invuln", false)),
 		"boss": bool(o.get("boss", false)),
 		"myCar": null,

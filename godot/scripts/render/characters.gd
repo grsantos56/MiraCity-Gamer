@@ -5,19 +5,22 @@ extends RefCounted
 
 const REG: Dictionary = {"face": 0, "hair": 1, "torso": 2, "uarm": 3, "farm": 4, "hand": 5, "pants": 6, "shin": 7, "shoe": 8, "cap": 9, "lhair": 10, "eye": 11, "badge": 12, "belt": 13, "brow": 14}
 const UPPER: Array = ["Spine", "Spine1", "Spine2", "Neck", "Head", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"]
-const RIG_H: Dictionary = {"kayo": 18.4, "gabis": 18.3, "isaleo": 17.8, "policial": 17.0, "kaua": 18.2, "kaio": 18.4}
+const RIG_H: Dictionary = {"kayo": 18.4, "gabis": 18.3, "isaleo": 17.8, "policial": 17.0, "kaua": 18.2, "kaio": 18.4, "moca": 17.0}
 const C_SKINS: Array = ["#f1c9a5", "#e0ac83", "#c68a5e", "#a86b45", "#8a5434", "#6b3e26", "#4f2c1c"]
 const C_HAIR: Array = ["#1a1410", "#2b1d14", "#3d2817", "#5a3a1e", "#7a5230", "#b08a5a", "#8f8f8f", "#d8d0c0"]
 const C_SHIRT: Array = ["#e8e8e8", "#f5f5f5", "#2f6fd6", "#d64545", "#2f9e5a", "#f0c419", "#ff7f2a", "#7a4fd6", "#1fb5b5", "#f06aa8", "#3c3c3c", "#8b5a2b", "#9fc9ff", "#c7e86a", "#ffb3c1", "#0f4c81"]
 const C_PANTS: Array = ["#2b2f3a", "#3b4a6b", "#5a4a3a", "#222222", "#6b6f78", "#2f3d63", "#4a3b2b", "#7a6a4f", "#1d3a5f", "#5c6b3a"]
 const C_SHOES: Array = ["#f2f2f2", "#1b1b1b", "#5a3a20", "#2f4f8f", "#b33a3a", "#d8d0c0"]
-const SYNC: Dictionary = {"walkLo": "walk", "walk": "walkLo", "runLo": "run", "run": "runLo", "idleLo": "idle", "idle": "idleLo"}
+const SYNC: Dictionary = {"idleLo": "idle", "idle": "idleLo"}
+const GAIT: Array = ["walk", "walkLo", "run", "runLo", "rifle", "rifleLo", "runShoot"]
 const REC_B: Array = [["Spine1", 0.16], ["Spine2", 0.2], ["Neck", 0.22], ["Head", 0.3]]
 const REC_P: Array = ["Hips", "Spine"]
 
 var CHR: Dictionary = {"ready": false}
+var motion := MiradorMotion.new()
 var RIGS: Dictionary = {}
 var _npc_shader: Shader = null
+var _rig_shader: Shader = null
 
 func init_chars() -> void:
 	if CHR["ready"]:
@@ -58,7 +61,7 @@ func init_chars() -> void:
 	rig_setup(CHR, D, 10.0)
 	CHR["key"] = null
 	CHR["ready"] = true
-	if GData.RIGD.has("kaio"): get_rig("kaio") # pronto na abertura, para não engasgar quando ele aparecer
+	for k in GData.RIGD.keys(): get_rig(k) # prontos na abertura, para não engasgar quando aparecerem
 
 func _decode_pos(b64: String, n: int, div: float) -> PackedVector3Array:
 	var raw: PackedByteArray = Marshalls.base64_to_raw(b64)
@@ -76,7 +79,7 @@ func _decode_nrm(b64: String, n: int) -> PackedVector3Array:
 		out[i] = Vector3(float(raw.decode_s8(o)) / 127.0, float(raw.decode_s8(o + 1)) / 127.0, float(raw.decode_s8(o + 2)) / 127.0)
 	return out
 
-func _build_skinned_mesh(P: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, SI: PackedInt32Array, SW: PackedFloat32Array, I: PackedInt32Array, with_tangents: bool = false) -> ArrayMesh:
+func _build_skinned_mesh(P: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, SI: PackedInt32Array, SW: PackedFloat32Array, I: PackedInt32Array, with_tangents: bool = false, cm: float = 0.0) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -88,7 +91,14 @@ func _build_skinned_mesh(P: PackedVector3Array, N: PackedVector3Array, UV: Packe
 	arrays[Mesh.ARRAY_BONES] = SI
 	arrays[Mesh.ARRAY_WEIGHTS] = SW
 	arrays[Mesh.ARRAY_INDEX] = I
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var fmt: int = 0
+	if cm > 0.0: # posição no corpo parado, para estampas e fios não escorregarem com o movimento
+		var C := PackedFloat32Array(); C.resize(P.size() * 3)
+		for i in range(P.size()):
+			C[i * 3] = P[i].x * cm; C[i * 3 + 1] = P[i].y * cm; C[i * 3 + 2] = P[i].z * cm
+		arrays[Mesh.ARRAY_CUSTOM0] = C
+		fmt = Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, fmt)
 	return mesh
 
 func rig_setup(R: Dictionary, D: Dictionary, hp_div: float) -> void:
@@ -206,8 +216,18 @@ func rig_setup(R: Dictionary, D: Dictionary, hp_div: float) -> void:
 	mk.call("carry", src_clips["aim"], 1, "carry")
 	if src_clips.has("guard"):
 		mk.call("guardUp", src_clips["guard"], 1, "guard")
-	for k in ["idle", "walk", "run"]:
+	for k in ["idle", "walk", "run", "rifle"]:
 		mk.call(k + "Lo", src_clips[k], 2, "")
+	# em que ponto do ciclo a coxa direita está mais à frente: troca de passada sem tropeço
+	for k in GAIT:
+		if not clips.has(k): continue
+		var tr: PackedFloat32Array = clips[k]["tracks"][bi["RightUpLeg"]]; var th: PackedFloat32Array = clips[k]["tracks"][0]
+		var ax: Vector3 = rest_wq[bi["RightUpLeg"]].inverse() * (rest_wp[bi["RightLeg"]] - rest_wp[bi["RightUpLeg"]])
+		var best: float = -1e9
+		for f in range(clips[k]["F"]):
+			var o: int = f * 4
+			var z: float = ((Quaternion(th[o], th[o + 1], th[o + 2], th[o + 3]) * Quaternion(tr[o], tr[o + 1], tr[o + 2], tr[o + 3])).normalized() * ax).z
+			if z > best: best = z; clips[k]["ph"] = float(f) / float(clips[k]["F"] - 1)
 	R["clips"] = clips
 
 func _pose_clip(R: Dictionary, D: Dictionary, kind: String, c: Dictionary, hp_div: float) -> Dictionary:
@@ -263,7 +283,21 @@ func _pose_clip(R: Dictionary, D: Dictionary, kind: String, c: Dictionary, hp_di
 				if bi.has(sn): L[bi[sn]] = L[bi[sn]].slerp(rest_q[bi[sn]], 0.8)
 			for sn in ["Neck", "Head"]:
 				if bi.has(sn): L[bi[sn]] = L[bi[sn]].slerp(rest_q[bi[sn]], 0.85)
-		if is_idle:
+		if is_idle: # pernas quase esticadas e pés chapados, em vez de meio agachado
+			for sn in ["LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"]:
+				L[bi[sn]] = L[bi[sn]].slerp(rest_q[bi[sn]], 0.62)
+			L[bi["Hips"]] = L[bi["Hips"]].slerp(rest_q[bi["Hips"]], 0.6)
+			var baixo: float = 1e9
+			for sd in ["Left", "Right"]:
+				var qc: Quaternion = L[bi["Hips"]]; var pc := Vector3.ZERO
+				for sn in ["UpLeg", "Leg"]:
+					pc += qc * R["restP"][bi[sd + sn]]; qc = (qc * L[bi[sd + sn]]).normalized()
+				pc += qc * R["restP"][bi[sd + "Foot"]]
+				var fr: Vector3 = qc * L[bi[sd + "Foot"]] * rest_wq[bi[sd + "Foot"]].inverse() * Vector3.BACK
+				L[bi[sd + "Foot"]] = (qc.inverse() * Quaternion(Vector3.UP, clampf(atan2(fr.x, fr.z), -0.4, 0.4)) * rest_wq[bi[sd + "Foot"]]).normalized()
+				L[bi[sd + "ToeBase"]] = rest_q[bi[sd + "ToeBase"]]
+				baixo = minf(baixo, pc.y)
+			if has_hp: hp[f * 3 + 1] = minf(rest_wp[bi["LeftFoot"]].y, rest_wp[bi["RightFoot"]].y) - baixo
 			L[bi["Spine"]] = L[bi["Spine"]].slerp(rest_q[bi["Spine"]], 0.35)
 			L[bi["Spine1"]] = (L[bi["Spine1"]] * Quaternion(Vector3.RIGHT, sin(ph) * 0.014)).normalized()
 			L[bi["Head"]] = (L[bi["Head"]] * Quaternion(Vector3.UP, sin(ph) * 0.035)).normalized()
@@ -356,7 +390,7 @@ func get_rig(key: String) -> Dictionary:
 		t += 3
 
 	GState.gunpose.add_fingers(R, D, P, SI, SW)
-	R["geo"] = _build_skinned_mesh(P, N, UV, SI, SW, I, true)
+	R["geo"] = _build_skinned_mesh(P, N, UV, SI, SW, I, true, 178.0 / float(D["height"]))
 	var img: Image = GData.decode_data_url_image(D["tex"])
 	var tex: ImageTexture = null
 	var ntex: ImageTexture = null
@@ -368,27 +402,105 @@ func get_rig(key: String) -> Dictionary:
 		if nimg != null: nimg.generate_mipmaps(true); ntex = ImageTexture.create_from_image(nimg)
 		else: ntex = GData.make_normal_tex_from_image(img, 0.95, 256, false)
 		rtex = GData.make_roughness_tex_from_image(img, 0.34, 0.92, true, 256)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.roughness = 1.0 if rtex != null else 0.70
-	mat.metallic = 0.05
-	mat.rim_enabled = true
-	mat.rim = 0.22
-	mat.rim_tint = 0.45
-	if rtex != null:
-		mat.roughness_texture = rtex
-		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	if ntex != null:
-		mat.normal_enabled = true
-		mat.normal_texture = ntex
-		mat.normal_scale = 0.58
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if _rig_shader == null: _rig_shader = load("res://shaders/character_rig.gdshader")
+	var mat := ShaderMaterial.new()
+	mat.shader = _rig_shader
+	mat.set_shader_parameter("tex", tex)
+	mat.set_shader_parameter("ntex", ntex)
+	mat.set_shader_parameter("rtex", rtex)
+	var mimg: Image = GData.decode_data_url_image(D["mask"]) if D.has("mask") else null
+	if mimg != null:
+		mimg.generate_mipmaps()
+		mat.set_shader_parameter("mask", ImageTexture.create_from_image(mimg))
+		var mr: Dictionary = D["mref"]; var kp: Array = mr["k"]
+		mat.set_shader_parameter("ref_l", Vector3(mr["s"], mr["p"], mr["h"]))
+		mat.set_shader_parameter("ref_pele", Vector3(kp[0], kp[1], kp[2]))
+	else:
+		var vazio := Image.create(1, 1, false, Image.FORMAT_RGBA8); vazio.fill(Color(0, 0, 0, 0))
+		mat.set_shader_parameter("mask", ImageTexture.create_from_image(vazio))
 	R["mat"] = mat
 	rig_setup(R, D, float(D["hs"]))
+	_measure_head(R, D, P, SI, SW)
 	R["scale"] = float(RIG_H.get(key, 18.0)) / float(D["height"])
 	R["spdK"] = float(D["k"]) * R["scale"]
 	RIGS[key] = R
 	return R
+
+## medidas da cabeça (altura dos olhos, testa e nuca) para encaixar boné e óculos em qualquer modelo
+func _measure_head(R: Dictionary, D: Dictionary, P: PackedVector3Array, SI: PackedInt32Array, SW: PackedFloat32Array) -> void:
+	var hd: Dictionary = {}
+	for nm in ["Head", "HeadTop_End", "headfront"]:
+		if R["bi"].has(nm): hd[R["bi"][nm]] = true
+	var V: Array = []; var y0: float = 1e9; var y1: float = -1e9
+	for i in range(P.size()):
+		var w: float = 0.0
+		for j in range(4):
+			if hd.has(SI[i * 4 + j]): w += SW[i * 4 + j]
+		if w > 0.6: V.append(P[i]); y1 = maxf(y1, P[i].y)
+	var hh: float = float(D["height"]) * 0.128 # do queixo ao topo
+	y0 = y1 - hh
+	var cx: Array = []; var ez: float = -1e9
+	var bx := AABB(); var first: bool = true
+	for v in V:
+		if v.y > y1 - hh * 0.42:
+			if first: bx = AABB(v, Vector3.ZERO); first = false
+			else: bx = bx.expand(v)
+		if v.y > y0 + hh * 0.42 and v.y < y0 + hh * 0.62: ez = maxf(ez, v.z)
+	R["cab"] = {"topo": y1, "h": hh, "caixa": bx, "olho_z": ez}
+
+func _ell(st: SurfaceTool, c: Vector3, r: Vector3, y_min: float) -> void:
+	var nu: int = 20; var nv: int = 7
+	for j in range(nv):
+		for i in range(nu):
+			var q: Array = []
+			for o in [[0, 0], [1, 0], [1, 1], [0, 1]]:
+				var th: float = float(i + o[0]) / nu * TAU; var ph: float = lerpf(y_min, PI * 0.5, float(j + o[1]) / nv)
+				q.append(Vector3(cos(ph) * sin(th), sin(ph), cos(ph) * cos(th)))
+			for k in [0, 2, 1, 0, 3, 2]:
+				st.set_normal((q[k] / r).normalized()); st.add_vertex(c + q[k] * r)
+
+func _cap_mesh(R: Dictionary, back: bool) -> ArrayMesh:
+	var key: String = "boneT" if back else "bone"
+	if R.has(key): return R[key]
+	var H: Dictionary = R["cab"]; var b: AABB = H["caixa"]; var h: float = H["h"]
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r := Vector3(b.size.x * 0.5 * 1.13, h * 0.45, b.size.z * 0.5 * 1.12)
+	var c: Vector3 = Vector3(b.get_center().x, H["topo"] - r.y * 0.90, b.get_center().z)
+	_ell(st, c, r, -0.12)
+	# aba curva
+	var s: float = -1.0 if back else 1.0; var n: int = 14
+	for f in [0, 1]:
+		for i in range(n):
+			for t in [[0, 0], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1]]:
+				var th: float = (float(i + t[0]) / n - 0.5) * 2.1
+				var d := Vector3(sin(th), 0.0, cos(th) * s)
+				var e: float = float(t[1]) * cos(th * 0.75) * h * 0.36
+				var p := c + Vector3(d.x * r.x, -r.y * 0.10 - f * h * 0.012, d.z * r.z) + Vector3(0.0, -absf(d.x) * absf(d.x) * h * 0.09 * t[1] - t[1] * h * 0.05, s * e)
+				st.set_normal(Vector3.UP if f == 0 else Vector3.DOWN); st.add_vertex(p)
+	# botão no topo
+	_ell(st, c + Vector3(0, r.y, 0), Vector3(1, 0.6, 1) * h * 0.035, 0.0)
+	R[key] = st.commit()
+	return R[key]
+
+func _glasses_mesh(R: Dictionary) -> ArrayMesh:
+	if R.has("oculos"): return R["oculos"]
+	var H: Dictionary = R["cab"]; var h: float = H["h"]; var b: AABB = H["caixa"]
+	var y: float = H["topo"] - h * 0.47; var z: float = H["olho_z"] - h * 0.075; var cx: float = b.get_center().x
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for s in [-1.0, 1.0]:
+		_ell(st, Vector3(cx + s * h * 0.135, y, z), Vector3(h * 0.115, h * 0.085, h * 0.03), -PI * 0.5)
+		_ell(st, Vector3(cx + s * b.size.x * 0.49, y + h * 0.03, z - h * 0.27), Vector3(h * 0.012, h * 0.018, h * 0.30), -PI * 0.5)
+	_ell(st, Vector3(cx, y + h * 0.02, z + h * 0.015), Vector3(h * 0.05, h * 0.014, h * 0.014), -PI * 0.5)
+	R["oculos"] = st.commit()
+	return R["oculos"]
+
+func _wear(S_skel: Skeleton3D, R: Dictionary, mesh: ArrayMesh, col: Color, rough: float) -> void:
+	var ba := BoneAttachment3D.new(); ba.bone_name = "Head"
+	S_skel.add_child(ba)
+	var mi := MeshInstance3D.new(); mi.mesh = mesh; mi.transform = R["inv"][R["bi"]["Head"]]
+	var m := StandardMaterial3D.new(); m.albedo_color = col; m.roughness = rough; m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	ba.add_child(mi)
 
 func rig_for(p: Dictionary) -> Variant:
 	if GData.RIGD.is_empty(): return null
@@ -396,28 +508,33 @@ func rig_for(p: Dictionary) -> Variant:
 	var k: Variant = null
 	var peds: Array = GState.G["peds"]
 	if p["pk"] == "player": k = "isaleo"
-	elif p["pk"] == "cop" and randf() < 0.4: k = "policial"
+	elif p["pk"] == "cop": k = "policial"
 	elif p["pk"] == "civ" and randf() < 0.12:
 		var cnt: int = 0
 		for q in peds:
-			if q.get("_rig", null) == "kaua" and q["alive"]: cnt += 1
+			if q.get("_rig", null) == "kaua" and q["alive"] and not q.get("_var", false): cnt += 1
 		if cnt < 2: k = "kaua"
 	if k == null and p["pk"] == "civ" and randf() < 0.12:
 		var has_kayo: bool = false
 		for q in peds:
-			if q.get("_rig", null) == "kayo" and q["alive"]: has_kayo = true; break
+			if q.get("_rig", null) == "kayo" and q["alive"] and not q.get("_var", false): has_kayo = true; break
 		if not has_kayo: k = "kayo"
 	if k == null and p["pk"] == "civ" and randf() < 0.12:
 		var has_gabis: bool = false
 		for q in peds:
-			if q.get("_rig", null) == "gabis" and q["alive"]: has_gabis = true; break
+			if q.get("_rig", null) == "gabis" and q["alive"] and not q.get("_var", false): has_gabis = true; break
 		if not has_gabis: k = "gabis"
 	if k == null and p["pk"] == "civ" and randf() < 0.5:
 		var has_kaio: bool = false
 		for q in peds:
-			if q.get("_rig", null) == "kaio" and q["alive"]: has_kaio = true; break
+			if q.get("_rig", null) == "kaio" and q["alive"] and not q.get("_var", false): has_kaio = true; break
 		if not has_kaio: k = "kaio"
 	if k != null and not GData.RIGD.has(k): k = null
+	if p["pk"] == "cop": p["_var"] = randf() < 0.7
+	elif k == null: # gente comum: mesmo corpo realista, com roupa, pele e cabelo próprios
+		p["_var"] = true
+		k = GMath.pick(["kayo", "kaua", "kaio"]) if look_for(p)["male"] else "moca"
+		if not GData.RIGD.has(k): k = null
 	p["_rig"] = k
 	return k
 
@@ -443,6 +560,9 @@ func look_for(p: Dictionary) -> Dictionary:
 		"bald": not fem and randf() < 0.12,
 		"cap": p["cap"] if p.get("cap", null) != null else (GMath.pick(["#b71c1c", "#1d3a5f", "#f2f2f2", "#2f2f2f"]) if (not fem and randf() < 0.12) else null),
 		"badge": false, "belt": null,
+		"cab": Vector3(randf_range(0.95, 1.05), randf_range(0.95, 1.05), randf_range(0.96, 1.04)),
+		"oculos": randf() < 0.14, "aba_tras": randf() < 0.25,
+		"estampa": 0 if randf() < 0.72 else GMath.pick([1, 2]), "c_estampa": GMath.pick(["#f5f5f5", "#222222", "#d8d0c0", "#1d3a5f"]),
 		"h": (0.92 + randf() * 0.09) if fem else (0.98 + randf() * 0.1),
 	}
 	if p["pk"] == "cop":
@@ -486,11 +606,12 @@ func make_char_node(p: Dictionary) -> Dictionary:
 	var rk: Variant = rig_for(p)
 	var R: Dictionary = get_rig(rk) if rk != null else CHR
 	var L: Dictionary = look_for(p)
+	var vary: bool = rk != null and bool(p.get("_var", false))
 
 	var root := Node3D.new()
 	var body := Node3D.new()
 	body.rotation.y = PI * 0.5
-	var sc_v: float = float(R["scale"]) if rk != null else (0.1 * float(L["h"]))
+	var sc_v: float = (float(R["scale"]) * (float(L["h"]) * 0.97 if vary else 1.0)) if rk != null else (0.1 * float(L["h"]))
 	body.scale = Vector3.ONE * sc_v
 	root.add_child(body)
 
@@ -519,7 +640,12 @@ func make_char_node(p: Dictionary) -> Dictionary:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	if rk != null:
-		mi.material_override = R["mat"]
+		mi.material_override = _var_mat(p, R, L) if vary else R["mat"]
+		if vary and p["pk"] != "cop":
+			var hs: Vector3 = L["cab"]
+			skel.set_bone_pose_scale(R["bi"]["Head"], hs)
+			if L["cap"] != null and rk != "kaio": _wear(skel, R, _cap_mesh(R, bool(L["aba_tras"])), Color(str(L["cap"])), 0.85)
+			if L["oculos"]: _wear(skel, R, _glasses_mesh(R), Color("#0c0c10"), 0.12)
 	else:
 		if _npc_shader == null:
 			_npc_shader = load("res://shaders/character_npc.gdshader")
@@ -551,6 +677,18 @@ func make_char_node(p: Dictionary) -> Dictionary:
 		else:
 			set_dead_pose(S)
 	return S
+
+func _var_mat(p: Dictionary, R: Dictionary, L: Dictionary) -> ShaderMaterial:
+	var m: ShaderMaterial = R["mat"].duplicate()
+	var cop: bool = p["pk"] == "cop"
+	m.set_shader_parameter("c_shirt", Color(L["shirt"])); m.set_shader_parameter("c_pants", Color(L["pants"]))
+	m.set_shader_parameter("c_hair", Color(L["hair"])); m.set_shader_parameter("c_skin", Color(L["skin"]))
+	m.set_shader_parameter("c_shoe", Color(L["shoe"]))
+	m.set_shader_parameter("troca", Vector4(0, 0, 0, 1) if cop else Vector4.ONE)
+	m.set_shader_parameter("troca_sapato", 0.0 if cop else 1.0)
+	if not cop:
+		m.set_shader_parameter("estampa", float(L["estampa"])); m.set_shader_parameter("c_estampa", Color(L["c_estampa"]))
+	return m
 
 func ch_act(S: Dictionary, nm: String) -> Dictionary:
 	if S["acts"].has(nm): return S["acts"][nm]
@@ -687,6 +825,7 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 	if mv > 60.0: mv = 0.0
 	var inst: float = minf(mv / dt, 200.0) if dt > 0.0 else 0.0
 	S["spd"] += (inst - S["spd"]) * minf(1.0, dt * 10.0)
+	motion.steer(p, S, dt)
 
 	var is_pl: bool = p["pk"] == "player"
 	var dead: bool = not p["alive"] and not (is_pl and G["deadKind"] == "busted")
@@ -746,8 +885,8 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 		var sp: float = S["spd"]
 		if S["loco"] == "idle" and sp > 3.5: S["loco"] = "walk"
 		elif S["loco"] == "walk" and sp < 2.0: S["loco"] = "idle"
-		if S["loco"] != "run" and sp > (30.0 if armed else 15.5): S["loco"] = "run"
-		elif S["loco"] == "run" and sp < (26.0 if armed else 12.5): S["loco"] = "walk"
+		if S["loco"] != "run" and sp > (31.0 if armed else 27.0): S["loco"] = "run"
+		elif S["loco"] == "run" and sp < (27.0 if armed else 22.0): S["loco"] = "walk"
 		var lc: String = S["loco"]
 		var T: Dictionary = {}
 		var C: Dictionary = R["clips"]
@@ -763,12 +902,8 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 			S["idleT"] = S["idleT"] + dt if (lc == "idle" and not hit_up and not guard) else 0.0
 			if guard and not hit_up and lc == "idle" and C.has("guard"):
 				T["guard"] = 1.0
-			elif armed and not pistol and lc == "run" and C.has("runShoot") and not hit_up:
+			elif armed and not pistol and lc == "run" and C.has("runShoot") and not hit_up and absf(float(S["m"]["rel"])) < 0.5 and not S["m"]["back"]:
 				T["runShoot"] = 1.0
-			elif lc == "idle" and S["idleT"] > 7.0 and not hit_up and ((has_gun and C.has("quickdraw") and pistol) or (not has_gun and C.has("crouch"))):
-				T["quickdraw" if has_gun else "crouch"] = 1.0
-			elif armed and not pistol and lc == "walk" and sp > 17.0 and not hit_up:
-				T["rifle"] = 1.0
 			else:
 				var up: String = ""
 				if hit_up: up = "hitUp"
@@ -776,6 +911,7 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 				elif has_gun and not pistol: up = "carry"
 				elif guard and (lc != "run" or p["foe"] != null) and C.has("guardUp"): up = "guardUp"
 				var base_n: String = "idle" if lc == "idle" else ("walk" if lc == "walk" else "run")
+				if armed and lc == "walk" and sp > 17.0: base_n = "rifle" # passo firme de quem anda mirando
 				T[base_n + ("Lo" if not up.is_empty() else "")] = 1.0
 				if not up.is_empty(): T[up] = 1.0
 				if hit_up and has_gun:
@@ -783,12 +919,13 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 					if not hold.is_empty(): T["hitUp"] = 0.3; T[hold] = 0.7
 		S["target"] = T
 
-		var bk: float = -1.0 if (S["guard"] and (p["svx"] * cos(p["a"]) + p["svy"] * sin(p["a"]) < -3.0)) else 1.0
+		var bk: float = -1.0 if S["m"]["back"] else 1.0
 		for k_w in ["walk", "walkLo"]:
-			if S["acts"].has(k_w): S["acts"][k_w]["timeScale"] = clampf(sp / nat_w, 0.6, 1.7) * bk
+			if S["acts"].has(k_w): S["acts"][k_w]["timeScale"] = clampf(sp / nat_w, 0.55, 1.9) * bk
 		for k_r in ["run", "runLo"]:
-			if S["acts"].has(k_r): S["acts"][k_r]["timeScale"] = clampf(sp / nat_r, 0.7, 2.1)
-		if S["acts"].has("rifle"): S["acts"]["rifle"]["timeScale"] = clampf(sp / nat_f, 0.6, 1.8)
+			if S["acts"].has(k_r): S["acts"][k_r]["timeScale"] = clampf(sp / nat_r, 0.62, 2.1) * bk
+		for k_f in ["rifle", "rifleLo"]:
+			if S["acts"].has(k_f): S["acts"][k_f]["timeScale"] = clampf(sp / nat_f, 0.6, 1.8) * bk
 		if S["acts"].has("runShoot") and C.has("runShoot"):
 			S["acts"]["runShoot"]["timeScale"] = clampf(sp / maxf(C["runShoot"]["spd"] * sc, 1.0), 0.7, 2.2)
 
@@ -801,6 +938,12 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 			var sn: Variant = SYNC.get(n, null)
 			if sn != null and S["acts"].has(sn) and S["acts"][sn]["running"]:
 				a["time"] = S["acts"][sn]["time"]
+			elif GAIT.has(n):
+				var bw: float = 0.05
+				for g in GAIT: # entra na mesma passada da animação que estava tocando
+					if g != n and S["acts"].has(g) and S["acts"][g]["running"] and float(S["w"][g]) > bw:
+						var o: Dictionary = S["acts"][g]["clip"]; bw = S["w"][g]
+						a["time"] = a["clip"]["duration"] * fposmod(S["acts"][g]["time"] / o["duration"] - o["ph"] + a["clip"]["ph"], 1.0)
 			a["running"] = true; a["paused"] = false
 	for n in S["acts"].keys():
 		var t_w: float = float(T.get(n, 0.0))
@@ -819,6 +962,7 @@ func update_char(p: Dictionary, S: Dictionary, dt: float, lod: int) -> void:
 	S["skip"] = (S["skip"] + 1) % (lod + 1)
 	if lod == 0 or S["skip"] == 0 or S["blendT"] > 0.0:
 		eval_mixer(S, S["acc"])
+		if not dead and not S["riding"] and p.get("_carPose", null) == null and not (is_pl and G["deadKind"] == "busted"): motion.apply(p, S, S["acc"], lod)
 		S["acc"] = 0.0
 	GState.ragdoll.rd_blend(S, dt)
 	if S["rec"] != null:

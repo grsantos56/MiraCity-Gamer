@@ -649,7 +649,9 @@ func update_player(dt: float) -> void:
 		pl["stam"] = stam
 		pl["stamTired"] = tired
 
-		var sp: float = (62.0 if is_aiming else (148.0 if sprinting else 98.0)) * GState.FOOT_K
+		# W anda; Shift corre, e sem fôlego segue no trote. No toque, a alavanca até o fim já trota.
+		var trote: bool = (bool(in_d["alt"]) and not is_aiming) or (not mv["kb"] and mv["m"] > 0.75)
+		var sp: float = (44.0 if is_aiming else (148.0 if sprinting else (98.0 if trote else 38.0))) * GState.FOOT_K
 		var CAM: Dictionary = GState.renderer.CAM
 		var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
 		var fwd: float = -mv["y"]; var side: float = mv["x"]
@@ -662,7 +664,7 @@ func update_player(dt: float) -> void:
 			var w_cur: Dictionary = GState.WEAPONS[pl["weapon"]]
 			pl["aimTarget"] = find_reticle_target(pl, float(CAM["yaw"]), float(w_cur["range"]))
 		elif mv["m"] > 0.1 and pl["aimT"] <= 0.0 and pl["atk"] == null:
-			pl["a"] += GMath.ang_diff(atan2(wy, wx), pl["a"]) * (1.0 - exp(-dt * 13.0)) # vira o corpo, não estala
+			pl["a"] += GMath.ang_diff(atan2(wy, wx), pl["a"]) * (1.0 - exp(-dt * 10.0)) # vira o corpo, não estala
 		elif pl["atk"] == null and pl["foe"] != null and pl["weapon"] == "fists" and GMath.dist(pl["x"], pl["y"], pl["foe"]["x"], pl["foe"]["y"]) < 45.0:
 			pl["a"] += GMath.ang_diff(atan2(pl["foe"]["y"] - pl["y"], pl["foe"]["x"] - pl["x"]), pl["a"]) * minf(1.0, dt * 8.0)
 		# no PC a câmera acompanha a curva da corrida quando o mouse está parado (touchpad costuma ser ignorado com teclas apertadas)

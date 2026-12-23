@@ -12,6 +12,7 @@ var hud: MiradorHUD = null
 var full_map: MiradorFullMap = null
 
 var dialog_open: bool = false
+var _dlg_area: Control = null
 var _dlg_q: Array = []
 var _dlg_cb: Variant = null
 var _dlg_t: int = 0
@@ -316,16 +317,23 @@ func _build_dialog() -> void:
 	_dlg_box.add_theme_stylebox_override("panel", _style_box(Color(0.055, 0.04, 0.133, 0.94), Color(1, 1, 1, 0.2), 16, 2, 14))
 	_dlg_box.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_dlg_box.offset_left = 120; _dlg_box.offset_right = -120; _dlg_box.offset_bottom = -16; _dlg_box.offset_top = -126
-	_dlg_box.gui_input.connect(func(ev: InputEvent):
+	# clicar em qualquer lugar avança a conversa (menos nos botões de pausa, mapa e rádio, no alto)
+	_dlg_area = Control.new()
+	_dlg_area.visible = false
+	_dlg_area.set_anchors_preset(Control.PRESET_FULL_RECT); _dlg_area.offset_top = 60
+	add_child(_dlg_area)
+	var on_click: Callable = func(ev: InputEvent):
 		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and ev.pressed):
 			if Time.get_ticks_msec() - _dlg_t >= 280:
 				GState.audio.sfx("click", 0.0, 0.0, 0.6)
-				next_line())
+				next_line()
+	_dlg_area.gui_input.connect(on_click); _dlg_box.gui_input.connect(on_click)
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 12)
 	_dlg_box.add_child(hbox)
 
 	_dlg_av_panel = PanelContainer.new()
+	_dlg_av_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dlg_av_panel.custom_minimum_size = Vector2(54, 54)
 	_dlg_av_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_dlg_av_lbl = Label.new()
@@ -348,10 +356,10 @@ func _build_dialog() -> void:
 	_dlg_txt.add_theme_font_size_override("font_size", 16)
 	vbox.add_child(_dlg_txt)
 	var hint := Label.new()
-	hint.text = "toque para continuar ▸"
+	hint.text = "toque para continuar ▸" if OS.has_feature("mobile") else "clique ou aperte Espaço para continuar ▸"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_color", COL_SUN)
 	vbox.add_child(hint)
 	add_child(_dlg_box)
 
@@ -893,7 +901,7 @@ func dialog(lines: Array, cb: Callable = Callable()) -> void:
 
 func next_line() -> void:
 	if _dlg_q.is_empty():
-		_dlg_box.visible = false; dialog_open = false
+		_dlg_box.visible = false; _dlg_area.visible = false; dialog_open = false
 		var cb: Variant = _dlg_cb; _dlg_cb = null
 		if cb is Callable and cb.is_valid(): cb.call()
 		return
@@ -903,7 +911,7 @@ func next_line() -> void:
 	_dlg_av_lbl.text = str(who["l"])
 	_dlg_who.text = str(who["n"])
 	_dlg_txt.text = txt
-	_dlg_box.visible = true
+	_dlg_box.visible = true; _dlg_area.visible = true
 	_dlg_t = Time.get_ticks_msec()
 
 func hide_hints() -> void:
