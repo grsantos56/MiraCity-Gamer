@@ -54,7 +54,7 @@ func rebuild_poles() -> void:
 		var tp: String = str(o.get("type", ""))
 		if tp == "lamp" or tp == "tlight": _circle(o["x"], o["y"], 2.0, 1)
 		else: _circle(o["x"], o["y"], clampf(float(o.get("s", 20.0)) * 0.13, 2.0, 4.0), 1)
-	for vm in GState.G.get("vending", []): _circle(vm["x"], vm["y"], 6.2, 1)
+	for vm in GState.G.get("vending", []): _box(vm["x"], vm["y"], vm["a"], 10.0, 4.4, 1)
 	# guarda-corpo das pontes, aberto onde outra rua encosta
 	for B in w.BRIDGES:
 		var P: Array = B["pts"]; var o: float = B["w"] * 0.5 + MiradorWorld.WALK_W + 1.0

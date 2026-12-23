@@ -57,8 +57,6 @@ var palm_mat: StandardMaterial3D = null
 var glass_mat: StandardMaterial3D = null
 var pickup_gold_mat: StandardMaterial3D = null
 var pickup_gloss_mat: StandardMaterial3D = null
-var vend_glass_mat: StandardMaterial3D = null
-var vend_glow_mat: StandardMaterial3D = null
 var wheel_tire_mat: StandardMaterial3D = null
 var wheels := preload("res://scripts/render/wheels.gd").new()
 var wheel_rim_mat: StandardMaterial3D = null
@@ -139,21 +137,7 @@ func init_shared_mats() -> void:
 	pickup_gloss_mat.clearcoat_enabled = true
 	pickup_gloss_mat.clearcoat = 0.5
 
-	vend_glass_mat = StandardMaterial3D.new()
-	vend_glass_mat.albedo_color = Color(0.84, 0.95, 1.0, 0.26)
-	vend_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	vend_glass_mat.roughness = 0.05
-	vend_glass_mat.metallic = 0.15
-	vend_glass_mat.clearcoat_enabled = true
-	vend_glass_mat.clearcoat = 1.0
 
-	vend_glow_mat = StandardMaterial3D.new()
-	vend_glow_mat.vertex_color_use_as_albedo = true
-	vend_glow_mat.vertex_color_is_srgb = false
-	vend_glow_mat.roughness = 0.25
-	vend_glow_mat.emission_enabled = true
-	vend_glow_mat.emission = Color("#ffecd0")
-	vend_glow_mat.emission_energy_multiplier = 1.15
 
 	wheel_tire_mat = StandardMaterial3D.new()
 	wheel_tire_mat.vertex_color_use_as_albedo = true
@@ -1390,54 +1374,20 @@ func make_pickup_node(k: Dictionary) -> MeshInstance3D:
 	return m
 
 func make_vending_node() -> Node3D:
+	const K: float = 12.0 # carrinho com 2,3 m até o toldo
 	var root := Node3D.new()
-	var g_cab: Dictionary = gb_new()
-	var g_glow: Dictionary = gb_new()
-	# Gabinete metálico pintado com verniz + painel de botões e gaveta
-	gb_box(g_cab, -6.5, 0.0, -5.0, 6.5, 22.0, 5.0, c3("#c92a2a"), {"top": c3("#a61e1e"), "bottom": true})
-	gb_box(g_cab, 2.2, 7.5, 4.7, 5.8, 17.5, 5.3, c3("#2b2d34"))
-	gb_box(g_cab, -5.2, 1.5, 4.7, 5.2, 5.5, 5.3, c3("#18191d"))
-	# Prateleiras e lanches dentro da vitrine iluminada
-	gb_box(g_glow, -5.6, 7.2, 4.7, 1.6, 17.8, 5.05, c3("#e8f7ff"))
-	var snack_cols: Array = ["#ff922b", "#51cf66", "#fcc419", "#339af0", "#ff6b6b", "#cc5de8"]
-	for row in range(3):
-		var ry: float = 8.4 + float(row) * 3.1
-		gb_box(g_cab, -5.3, ry - 0.3, 4.9, 1.3, ry, 5.35, c3("#343a40"))
-		for col_i in range(3):
-			var rx: float = -4.8 + float(col_i) * 2.0
-			var sc: Color = c3(snack_cols[(row * 3 + col_i) % snack_cols.size()])
-			gb_box(g_cab, rx, ry + 0.1, 4.95, rx + 1.4, ry + 2.1, 5.32, sc)
-	# Topo luminoso (letreiro iluminado à noite)
-	gb_box(g_glow, -6.6, 18.4, 4.6, 6.6, 21.6, 5.4, c3("#ff922b"), {"top": c3("#ffd43b")})
-
 	var body := MeshInstance3D.new()
-	body.mesh = gb_geo(g_cab)
-	body.material_override = car_vc_mat
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	body.mesh = load("res://modelos/carrinho.res")
+	body.scale = Vector3.ONE * K; body.position.y = 0.952 * K; body.rotation.y = PI # a frente do modelo é -Z
 	root.add_child(body)
-
-	var glow_m := MeshInstance3D.new()
-	glow_m.mesh = gb_geo(g_glow)
-	glow_m.material_override = vend_glow_mat
-	glow_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(glow_m)
-
-	# Vidro frontal reflexivo da vitrine
-	var glass_p := MeshInstance3D.new()
-	var gq := QuadMesh.new(); gq.size = Vector2(7.3, 10.6)
-	glass_p.mesh = gq; glass_p.material_override = vend_glass_mat
-	glass_p.position = Vector3(-2.0, 12.5, 5.42)
-	glass_p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(glass_p)
-
+	var luz := OmniLight3D.new(); luz.name = "Luz"; luz.light_color = Color("#ffd9a0"); luz.omni_range = 60.0; luz.light_energy = 0.0
+	luz.position = Vector3(0.0, 17.0, 5.0); luz.distance_fade_enabled = true; luz.distance_fade_begin = 500.0; luz.distance_fade_length = 150.0
+	root.add_child(luz)
 	var lbl := Label3D.new()
-	lbl.text = "LANCHES\nR$ 15"
-	lbl.font_size = 38
-	lbl.outline_size = 10
-	lbl.outline_modulate = Color.BLACK
-	lbl.modulate = Color("#ffe066")
-	lbl.shaded = false
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.position = Vector3(0.0, 26.5, 0.0)
+	lbl.text = "LANCHES\nR$ 15"; lbl.font_size = 38; lbl.outline_size = 10
+	lbl.outline_modulate = Color.BLACK; lbl.modulate = Color("#ffe066"); lbl.shaded = false
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED; lbl.position = Vector3(0.0, 28.0, 0.0)
+	lbl.visibility_range_end = 500.0
 	root.add_child(lbl)
 	return root
+

@@ -51,6 +51,8 @@ func _ready() -> void:
 	GState.combat = MiradorCombat.new()
 	GState.melee = MiradorMelee.new()
 	GState.player_ctrl = MiradorPlayer.new()
+	GState.dogs = preload("res://scripts/sim/dogs.gd").new()
+	add_child(GState.dogs)
 
 	GState.mesh_builder = MiradorMeshBuilder.new()
 	GState.mesh_builder.models_start()
@@ -143,6 +145,7 @@ func _tick_timers(dt: float) -> void:
 func reset_runtime() -> void:
 	var G: Dictionary = GState.G
 	G["cars"].clear(); G["peds"].clear(); G["bullets"].clear()
+	GState.dogs.clear()
 	G["parts"].clear(); G["pickups"].clear(); G["decals"].clear()
 	G["heli"] = null
 	G["wanted"] = 0; G["wantedPts"] = 0.0; G["unseen"] = 0.0; G["lastSeen"] = null
@@ -360,6 +363,7 @@ func _update_sim(dt: float) -> void:
 				a["x"] -= dx * push; a["y"] -= dy * push
 				b["x"] += dx * push; b["y"] += dy * push
 
+	GState.dogs.update(dt)
 	GState.ai.dodge_cars()
 	GState.ai.update_flow(dt)
 	GState.combat.update_bullets(dt)

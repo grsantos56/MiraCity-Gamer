@@ -70,6 +70,7 @@ var ai: Variant = null
 var traffic: Variant = null
 var combat: Variant = null
 var melee: Variant = null
+var dogs: Variant = null
 var player_ctrl: Variant = null
 var mesh_builder: Variant = null
 var characters: Variant = null

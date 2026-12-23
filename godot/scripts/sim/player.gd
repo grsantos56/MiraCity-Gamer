@@ -290,6 +290,7 @@ func use_vending(vm: Dictionary) -> void:
 	pl["stam"] = 100.0
 	pl["stamTired"] = false
 	GState.audio.sfx("cash", vm["x"], vm["y"], 0.9)
+	GState.dogs.feed(pl["x"], pl["y"])
 	GState.audio.sfx("pickup", vm["x"], vm["y"], 0.9)
 	GState.float_text(pl["x"], pl["y"], "+%d VIDA · -R$ %d" % [int(round(gained)), int(VENDING_COST)], "#7dffa1")
 	GState.ui.toast("Lanche comprado! +%d vida e fôlego recuperado" % int(round(gained)), 2.4)

@@ -808,6 +808,13 @@ func _build_vending_machines() -> void:
 		# Posiciona ao lado da entrada para não bloquear portas nem carros
 		var vx: float = float(sp["x"]) + cos(a + PI * 0.5) * 20.0
 		var vy: float = float(sp["y"]) + sin(a + PI * 0.5) * 20.0
+		# de frente para a rua e fora da pista
+		var rd: Variant = wrld.nearest_road(vx, vy, 300.0); var face: float = a
+		if rd != null:
+			var o := Vector2(vx - rd["x"], vy - rd["y"]); var gap: float = wrld.RG["edges"][rd["e"]]["hw"] + 9.0
+			if o.length() < 0.5: o = Vector2(cos(a + PI * 0.5), sin(a + PI * 0.5))
+			if o.length() < gap: vx = rd["x"] + o.normalized().x * gap; vy = rd["y"] + o.normalized().y * gap
+			face = atan2(-o.y, -o.x)
 		var push: Vector2 = GState.collision.circle_push(vx, vy, 9.0)
 		vx += push.x; vy += push.y
 		if wrld.solid_at(vx, vy):
@@ -816,9 +823,9 @@ func _build_vending_machines() -> void:
 		var gy: float = wrld.ground_h(vx, vy)
 		var node: Node3D = mb.make_vending_node()
 		node.position = Vector3(vx, gy, vy)
-		node.rotation.y = -a + PI * 0.5
+		node.rotation.y = -face + PI * 0.5
 		add_child(node)
-		vlist.append({"kind": "vending", "x": vx, "y": vy, "name": "Máquina de Lanches (" + str(P.get("label", k)) + ")", "node": node})
+		vlist.append({"kind": "vending", "x": vx, "y": vy, "a": face + PI * 0.5, "name": "Carrinho de Lanche (" + str(P.get("label", k)) + ")", "node": node})
 
 func car_hl_on(c: Dictionary, n_k: float) -> bool:
 	if c["dead"] or c["driver"] == null: return false
@@ -1059,8 +1066,10 @@ func _focus_label(ent: Dictionary) -> String:
 		if ent.get("name", null) != null and not str(ent["name"]).is_empty():
 			return str(ent["name"])
 		return str(ent["spec"]["name"])
+	elif k == "dog":
+		return "Caramelo"
 	elif k == "vending":
-		return str(ent.get("name", "Máquina de Lanches"))
+		return str(ent.get("name", "Carrinho de Lanche"))
 	elif ent.has("type"):
 		match str(ent["type"]):
 			"shell": return "Pequi Dourado"
@@ -1086,6 +1095,8 @@ func _focus_valid(ent: Variant) -> bool:
 		return not bool(ent.get("dead", false)) and ent != pl["car"] and G["cars"].has(ent)
 	elif k == "vending":
 		return true
+	elif k == "dog":
+		return GState.dogs.dogs.has(ent)
 	return float(ent.get("cd", 0.0)) <= 0.0 and G["pickups"].has(ent)
 
 func toggle_cam_focus(cycle_next: bool = false) -> void:
@@ -1112,6 +1123,7 @@ func toggle_cam_focus(cycle_next: bool = false) -> void:
 		if not p["alive"] or p == pl or p["car"] != null: continue
 		var pr: float = 70.0 if (p["boss"] or p["name"] != null or p["hostile"]) else 35.0
 		add_c.call(p, pr)
+	for d in GState.dogs.dogs: add_c.call(d, 30.0)
 	for vm in G.get("vending", []):
 		add_c.call(vm, 45.0)
 	for c in G["cars"]:
@@ -1363,6 +1375,7 @@ func update_env(dt: float) -> void:
 	ocean_mat.albedo_color = Color(lerpf(0.54, 0.12, n), lerpf(0.6, 0.14, n), lerpf(0.29, 0.1, n))
 	bld_mat.set_shader_parameter("emissive_strength", n * 0.85)
 	city.set_night(n)
+	for vm in GState.G["vending"]: vm["node"].get_node("Luz").light_energy = n * 1.6
 	env.glow_intensity = lerpf(0.36, 0.72, n)
 	env.glow_hdr_threshold = lerpf(1.08, 0.62, n)
 	vignette_mat.set_shader_parameter("darkness", lerpf(0.3, 0.22, n))

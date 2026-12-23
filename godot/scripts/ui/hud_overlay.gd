@@ -66,7 +66,7 @@ func place_icons() -> Array:
 		for j in GState.jobs.job_markers():
 			out.append({"x": j["x"], "y": j["y"], "letter": j["letter"], "color": j["color"], "key": j["key"], "name": GState.jobs.CAREERS[j["job"]]["name"], "small": true})
 	for vm in GState.G.get("vending", []):
-		out.append({"x": vm["x"], "y": vm["y"], "letter": "L", "color": "#ff922b", "key": "vending", "name": "Máquina de Lanches (R$ 15)", "small": true})
+		out.append({"x": vm["x"], "y": vm["y"], "letter": "L", "color": "#ff922b", "key": "vending", "name": "Carrinho de Lanche (R$ 15)", "small": true})
 	return out
 
 func _hud_text(txt: String, x: float, y: float, fsize: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
