@@ -270,6 +270,7 @@ func continue_game(s: Dictionary) -> void:
 	pl["armor"] = float(s.get("armor", 0.0))
 	if s.has("sound") and not bool(s["sound"]):
 		GState.audio.set_sound(false)
+	GState.audio.set_sound_trucks(bool(s.get("soundTrucks", true)))
 	GState.audio.set_station(int(s.get("station", 0)), false)
 	G["radioSet"] = int(GState.audio.AU["station"]) > 0
 	G["mode"] = "play"

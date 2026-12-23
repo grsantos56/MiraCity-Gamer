@@ -202,9 +202,26 @@ func _hit_screen(sx: float, sy: float, x: float, y: float, r: float) -> bool:
 	var pt: Vector2 = map_p(x, y)
 	return pt.distance_to(Vector2(sx, sy)) < r
 
+func _poi_screen_pos(poi: Dictionary, all_pois: Array) -> Vector2:
+	var pt: Vector2 = map_p(float(poi["x"]), float(poi["y"]))
+	if str(poi.get("key", "")) != "vending":
+		return pt
+	for other in all_pois:
+		if str(other.get("key", "")) == "vending": continue
+		var opt: Vector2 = map_p(float(other["x"]), float(other["y"]))
+		if pt.distance_to(opt) < 16.0:
+			return opt + Vector2(11.0, -10.0)
+	return pt
+
 func _poi_under(sx: float, sy: float) -> Variant:
-	for poi in get_city_pois():
-		if _hit_screen(sx, sy, poi["x"], poi["y"], 16.0):
+	var pois: Array = get_city_pois()
+	var mp := Vector2(sx, sy)
+	# Verifica primeiro as máquinas/carrinhos de lanche (que ficam no canto superior direito quando próximos a outro ícone)
+	for i in range(pois.size() - 1, -1, -1):
+		var poi: Dictionary = pois[i]
+		var pt: Vector2 = _poi_screen_pos(poi, pois)
+		var hit_r: float = 12.0 if str(poi["key"]) == "vending" else 16.0
+		if pt.distance_to(mp) < hit_r:
 			return poi
 	for m in GState.missions.active_markers():
 		if m == GState.G["waypoint"]: continue
@@ -368,7 +385,7 @@ func _txt(t: String, x: float, y: float, fsize: int, col: Color, align: int = HO
 	elif align == HORIZONTAL_ALIGNMENT_RIGHT: px = x - sz.x
 	var py: float = y + sz.y * 0.32
 	if outline:
-		draw_string_outline(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, maxi(3, fsize / 4), Color(0, 0, 0, 0.88))
+		draw_string_outline(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, maxi(3, fsize / 4), Color(0, 0, 0, 0.88 * col.a))
 	draw_string(_font, Vector2(px, py), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
 
 func _draw_pill_label(t: String, x: float, y: float, fsize: int, col: Color) -> void:
@@ -408,23 +425,6 @@ func _draw() -> void:
 			var dst_p0: Vector2 = map_p(cx0, cy0)
 			var dst_p1: Vector2 = map_p(cx1, cy1)
 			draw_texture_rect_region(map_tex, Rect2(dst_p0, dst_p1 - dst_p0), src)
-
-	# Polígonos sutis dos 8 bairros de Mirador (fundo + contorno limpo)
-	var show_dist_poly: bool = vw > 4200.0
-	for d in MiradorWorld.DISTRICTS:
-		var dpoly := PackedVector2Array()
-		for pt in d["poly"]:
-			dpoly.append(map_p(float(pt[0]), float(pt[1])))
-		if dpoly.size() < 3: continue
-		var dcol := Color(str(d["color"]))
-		var is_hov_d: bool = MV["hover_dist"] != null and str(MV["hover_dist"]) == str(d["id"])
-		var fill_a: float = (0.14 if is_hov_d else 0.065) if show_dist_poly else (0.07 if is_hov_d else 0.0)
-		if fill_a > 0.001 and not Geometry2D.triangulate_polygon(dpoly).is_empty():
-			draw_colored_polygon(dpoly, Color(dcol.r, dcol.g, dcol.b, fill_a))
-		if show_dist_poly or is_hov_d:
-			var ol := dpoly.duplicate(); ol.append(dpoly[0])
-			var line_a: float = 0.82 if is_hov_d else 0.42
-			draw_polyline(ol, Color(dcol.r, dcol.g, dcol.b, line_a), 2.2 if is_hov_d else 1.5, true)
 
 	# Renderização VETORIAL NÍTIDA sempre ativa quando aproximado (zero pixelação!)
 	var near_e: Array = []
@@ -511,21 +511,24 @@ func _draw() -> void:
 				_txt("Rio Itapecuru", rp.x, rp.y - 12.0, 12, Color("#d7f0ff"))
 			break
 
-	# Rótulos dos 8 bairros de Mirador (sempre legíveis, sem cobrir ícones no zoom de rua)
-	var dist_fsize: int = clampi(int(round(11.0 + (22000.0 - clampf(vw, 6000.0, 22000.0)) * 0.00025)), 11, 15)
-	if vw > 26000.0:
-		dist_fsize = 11
-	for d in MiradorWorld.DISTRICTS:
-		var dp: Vector2 = map_p(float(d["cx"]), float(d["cy"]))
-		if dp.x < -80.0 or dp.y < -40.0 or dp.x > w + 80.0 or dp.y > h + 40.0: continue
-		var dcol := Color(str(d["color"]))
-		var is_hov_d: bool = MV["hover_dist"] != null and str(MV["hover_dist"]) == str(d["id"])
-		var lbl_txt: String = str(d["name"]).to_upper()
-		var fsz: int = dist_fsize + (2 if is_hov_d else 0)
-		var txt_col: Color = dcol.lightened(0.32) if is_hov_d else dcol.lightened(0.18)
-		if vw < 3800.0:
-			txt_col.a = 0.55
-		_txt(lbl_txt, dp.x, dp.y, fsz, txt_col)
+	# Rótulos responsivos dos 8 bairros (sem contorno de área):
+	# - Pouco zoom (vista ampla): compacto e bem vivo
+	# - Aproximando: cresce para abranger a área do bairro e fica cada vez mais transparente
+	# - Zoom próximo (vw <= 4200): 100% transparente
+	var zoom_t: float = clampf((vw - 4200.0) / (24000.0 - 4200.0), 0.0, 1.0)
+	var dist_alpha: float = zoom_t * zoom_t * (3.0 - 2.0 * zoom_t)
+	if dist_alpha > 0.005:
+		var dist_fsize: int = clampi(int(round(12.0 + pow(1.0 - zoom_t, 1.1) * 40.0)), 12, 52)
+		for d in MiradorWorld.DISTRICTS:
+			var dp: Vector2 = map_p(float(d["cx"]), float(d["cy"]))
+			if dp.x < -220.0 or dp.y < -80.0 or dp.x > w + 220.0 or dp.y > h + 80.0: continue
+			var dcol := Color(str(d["color"]))
+			var is_hov_d: bool = MV["hover_dist"] != null and str(MV["hover_dist"]) == str(d["id"])
+			var lbl_txt: String = str(d["name"]).to_upper()
+			var fsz: int = dist_fsize + (2 if is_hov_d else 0)
+			var txt_col: Color = dcol.lightened(0.32) if is_hov_d else dcol.lightened(0.18)
+			txt_col.a = minf(1.0, dist_alpha * (1.15 if is_hov_d else 1.0))
+			_txt(lbl_txt, dp.x, dp.y, fsz, txt_col)
 
 	# Selo discreto da cidade no topo esquerdo (não obstrui o Centro)
 	_draw_pill_label("MIRADOR · MA", 74.0, 22.0, 12, Color("#ffb02e"))
@@ -556,25 +559,26 @@ func _draw() -> void:
 		draw_polyline(rpoly, Color(0.18, 0.02, 0.30, 0.7), maxf(6.5, 8.0 * s * 36.0), true)
 		draw_polyline(rpoly, Color("#d98aff"), maxf(3.8, 4.8 * s * 36.0), true)
 
-	# Pontos de Interesse nomeados (Hospital, Delegacia, Praças, Casa, Arsenal, etc.)
+	# Pontos de Interesse nomeados (Hospital, Delegacia, Praças, Casa, Arsenal, Máquinas de Lanche, etc.)
 	var show_minor_lbl: bool = vw < 6500.0
 	var show_major_lbl: bool = vw < 18000.0
-	for poi in get_city_pois():
-		var pt: Vector2 = map_p(poi["x"], poi["y"])
+	var show_vending_lbl: bool = vw < 4500.0
+	var all_pois: Array = get_city_pois()
+	for poi in all_pois:
+		var pt: Vector2 = _poi_screen_pos(poi, all_pois)
 		if pt.x < -40.0 or pt.y < -40.0 or pt.x > w + 40.0 or pt.y > h + 40.0: continue
 		var is_major: bool = bool(poi["major"])
 		var is_vending: bool = str(poi["key"]) == "vending"
-		if is_vending and vw > 11000.0: continue
 		var col := Color(str(poi["color"]))
-		var rad: float = 10.5 if is_major else (7.5 if is_vending else 8.5)
+		var rad: float = 10.5 if is_major else (7.0 if is_vending else 8.5)
 		var is_hov: bool = MV["hover_poi"] != null and MV["hover_poi"].get("name", "") == poi["name"] and GMath.dist2(float(MV["hover_poi"]["x"]), float(MV["hover_poi"]["y"]), float(poi["x"]), float(poi["y"])) < 1.0
 		if is_hov:
 			rad += 2.5
 			draw_circle(pt, rad + 4.0, Color(col.r, col.g, col.b, 0.35))
-		draw_circle(pt, rad, Color("#12101e"))
-		draw_arc(pt, rad, 0.0, TAU, 20, col, 2.2, true)
-		_txt(str(poi["letter"]), pt.x, pt.y + 0.5, 11 if is_major else 9, col, HORIZONTAL_ALIGNMENT_CENTER, false)
-		if (is_major and show_major_lbl) or (not is_major and not is_vending and show_minor_lbl):
+		draw_circle(pt, rad, Color("#1a1006") if is_vending else Color("#12101e"))
+		draw_arc(pt, rad, 0.0, TAU, 20, col, 2.0 if is_vending else 2.2, true)
+		_txt(str(poi["letter"]), pt.x, pt.y + 0.5, 11 if is_major else (8 if is_vending else 9), col, HORIZONTAL_ALIGNMENT_CENTER, false)
+		if (is_major and show_major_lbl) or (not is_major and not is_vending and show_minor_lbl) or (is_vending and show_vending_lbl):
 			_draw_pill_label(str(poi["name"]), pt.x, pt.y + rad + 11.0, 10, col)
 
 	# Marcadores de missão ativos
