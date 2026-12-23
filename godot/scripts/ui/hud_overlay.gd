@@ -2,6 +2,7 @@ class_name MiradorHUD
 extends Control
 ## HUD 2D e Minimapa circular rotativo (porta src/game/hud.js).
 
+var _gap: float = 6.0
 var gps_path: Variant = null
 var wp_path: Variant = null
 var gps_t: float = 0.0
@@ -233,12 +234,14 @@ func _draw() -> void:
 	if pl["car"] == null and pl["weapon"] != "fists" and pl["alive"] and G["deadT"] <= 0.0:
 		_draw_weapon_aim(VW, VH, pl)
 
+	_draw_hits(VW, VH)
+
 	# Mira automática
 	if G["aimT"] > 0.0 and G["aimAt"] != null and not bool(pl.get("aiming", false)):
 		var e: Dictionary = G["aimAt"]
-		var s: Dictionary = GState.renderer.proj(e["x"], 10.0 if e["kind"] == "car" else 13.0, e["y"])
+		var s: Dictionary = GState.renderer.proj(e["x"], 10.0 if e.get("kind", "") == "car" else 13.0, e["y"])
 		if s["ok"]:
-			var ac: Color = Color("#888888") if (e["kind"] == "ped" and not e["alive"]) else Color("#ff4040")
+			var ac: Color = Color("#888888") if (e.get("kind", "") == "ped" and not e["alive"]) else Color("#ff4040")
 			draw_arc(Vector2(s["x"], s["y"]), 11.0, 0.0, TAU, 24, ac, 2.5, true)
 			draw_line(Vector2(s["x"] - 17.0, s["y"]), Vector2(s["x"] - 6.0, s["y"]), ac, 2.5)
 			draw_line(Vector2(s["x"] + 6.0, s["y"]), Vector2(s["x"] + 17.0, s["y"]), ac, 2.5)
@@ -405,6 +408,27 @@ func _draw_minimap(cx: float, cy: float, R: float) -> void:
 	var ny: float = cy + sin(th - PI * 0.5) * (R - 9.0)
 	_hud_text("N", nx, ny, 10, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 
+## marca de acerto no centro e números de dano sobre quem levou
+func _draw_hits(VW: float, VH: float) -> void:
+	var A: Variant = GState.aim
+	if A.numbers:
+		for q in A.hits:
+			var s: Dictionary = GState.renderer.proj(q["x"], 0.0, q["y"])
+			if not s["ok"]: continue
+			var k: float = float(q["t"]) / 0.9
+			var up: Dictionary = GState.renderer.proj(q["x"], float(q["h"]) - GState.world.surf_h(q["x"], q["y"]) + k * 8.0, q["y"])
+			var c: Color = Color("#ffd23f") if q["head"] else Color.WHITE
+			c.a = clampf((1.0 - k) * 2.5, 0.0, 1.0)
+			_hud_text(str(int(round(q["v"]))), up["x"] + float(q["side"]), up["y"], (21 if q["head"] else 16) + int(6.0 * maxf(0.0, 1.0 - k * 7.0)), c, HORIZONTAL_ALIGNMENT_CENTER)
+	var t: float = A.mark["t"]
+	if t <= 0.0 or GState.G["player"]["car"] != null: return
+	var col: Color = Color("#ff3b3b") if A.mark["kill"] else (Color("#ffd23f") if A.mark["head"] else Color.WHITE)
+	col.a = minf(1.0, t * 9.0)
+	var o := Vector2(VW, VH) * 0.5; var g: float = 7.0 + t * 14.0; var n: float = 9.0 if A.mark["kill"] or A.mark["head"] else 7.0
+	for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		var u: Vector2 = d.normalized()
+		draw_line(o + u * g, o + u * (g + n), Color(0, 0, 0, col.a * 0.6), 4.0); draw_line(o + u * g, o + u * (g + n), col, 2.2)
+
 func _draw_weapon_aim(VW: float, VH: float, pl: Dictionary) -> void:
 	var cx: float = VW * 0.5
 	var cy: float = VH * 0.5
@@ -423,7 +447,8 @@ func _draw_weapon_aim(VW: float, VH: float, pl: Dictionary) -> void:
 		draw_arc(Vector2(cx, cy), 7.5 + recoil * 5.0, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.25), 1.2, true)
 		return
 
-	var col: Color = Color("#ff4757") if on_tgt else Color("#f1f5f9")
+	var na_cabeca: bool = on_tgt and bool(tgt.get("head", false))
+	var col: Color = Color("#ffd23f") if na_cabeca else (Color("#ff4757") if on_tgt else Color("#f1f5f9"))
 	var z_lbl: String = GState.player_ctrl.weapon_zoom_label(pl)
 	var dist_txt: String = (" · Alvo %dm" % int(round(float(tgt["d"]) / 10.0))) if on_tgt else ""
 
@@ -492,7 +517,10 @@ func _draw_weapon_aim(VW: float, VH: float, pl: Dictionary) -> void:
 		return
 
 	# Mira ADS dinâmica (Pistola, SMG, Escopeta, Rifle)
-	var gap: float = (13.0 if w_key == "shotgun" else 6.0) + recoil * 11.0
+	# abre e fecha conforme a precisão real do próximo tiro
+	var ab: float = tan(GState.aim.spread(pl, w)) / tan(deg_to_rad(float(GState.renderer.CAM["fov"]) * 0.5)) * cy
+	_gap = lerpf(_gap, minf(ab, VH * 0.2), 0.35)
+	var gap: float = 4.0 + _gap + recoil * 5.0
 	var arm: float = 11.0 if w_key == "rifle" else 9.0
 	var out_c := Color(0, 0, 0, 0.7)
 	# Contorno escuro para leitura em qualquer fundo
@@ -507,7 +535,7 @@ func _draw_weapon_aim(VW: float, VH: float, pl: Dictionary) -> void:
 	draw_line(Vector2(cx, cy + gap), Vector2(cx, cy + gap + arm), col, 1.8)
 	if w_key == "shotgun":
 		draw_arc(Vector2(cx, cy), gap + 2.0, 0.0, TAU, 24, col, 1.4, true)
-	draw_circle(Vector2(cx, cy), 2.4 if on_tgt else 1.8, Color("#ff4757") if on_tgt else col)
+	draw_circle(Vector2(cx, cy), 2.4 if on_tgt else 1.8, col)
 	if not z_lbl.is_empty():
 		_hud_text("ZOOM " + z_lbl + dist_txt + "  ·  [Scroll / Z] Zoom", cx, cy + gap + arm + 20.0, 11, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
 	elif on_tgt:

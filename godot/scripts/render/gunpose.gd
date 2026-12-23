@@ -206,7 +206,7 @@ func arm_restore(S: Dictionary) -> void:
 		skel.set_bone_pose_rotation(bi[ARM_B[i]], arr[i])
 	S["armDirty"] = false
 
-func arm_ik(S: Dictionary, P: Dictionary, Q: Dictionary, side: String, T: Vector3, hq: Quaternion, pole: Vector3, w: float) -> void:
+func arm_ik(S: Dictionary, P: Dictionary, Q: Dictionary, side: String, T: Vector3, hq: Quaternion, pole: Vector3, w: float, dobra: float = 9.0) -> Quaternion:
 	var A: String = side + "Arm"; var F: String = side + "ForeArm"; var H: String = side + "Hand"
 	var R: Dictionary = S["R"]; var bi: Dictionary = R["bi"]; var skel: Skeleton3D = S["skel"]
 	var H0: Dictionary = R["hand"][side]
@@ -223,6 +223,13 @@ func arm_ik(S: Dictionary, P: Dictionary, Q: Dictionary, side: String, T: Vector
 	var el: Vector3 = a + up * la
 	var wr: Vector3 = a + d * D
 	var fo: Vector3 = (wr - el).normalized()
+	# pulso de gente não dobra mais que "dobra"; devolve a correção para a arma continuar apontada
+	var fix := Quaternion.IDENTITY
+	var hd: Vector3 = (hq * R["restWQ"][bi[H]].inverse() * H0["dir"]).normalized()
+	var ang: float = hd.angle_to(fo)
+	if ang > dobra:
+		fix = Quaternion(hd.cross(fo).normalized(), ang - dobra)
+		hq = (fix * hq).normalized()
 	var ra: Vector3 = (R["restWP"][bi[F]] - R["restWP"][bi[A]]).normalized()
 	var rf: Vector3 = (R["restWP"][bi[H]] - R["restWP"][bi[F]]).normalized()
 	var qa: Quaternion = (quat_from_unit(ra, up) * R["restWQ"][bi[A]]).normalized()
@@ -243,6 +250,7 @@ func arm_ik(S: Dictionary, P: Dictionary, Q: Dictionary, side: String, T: Vector
 		skel.set_bone_pose_rotation(bi[A], skel.get_bone_pose_rotation(bi[A]).slerp(q5, w))
 		skel.set_bone_pose_rotation(bi[F], skel.get_bone_pose_rotation(bi[F]).slerp(q6, w))
 		skel.set_bone_pose_rotation(bi[H], skel.get_bone_pose_rotation(bi[H]).slerp(q7, w))
+	return fix
 
 func hold_for(S: Dictionary, name_k: String, sc: float) -> Dictionary:
 	var key: String = name_k + str(sc)
@@ -279,6 +287,22 @@ func hold_for(S: Dictionary, name_k: String, sc: float) -> Dictionary:
 	R["holds"][key] = o
 	return o
 
+## carregador na mão durante a troca
+func _mag(S: Dictionary, on: bool, pos: Vector3, q: Quaternion, s: float, is_long: bool) -> void:
+	if not on:
+		if S.get("mag", null) != null: S["mag"].visible = false
+		return
+	if S.get("mag", null) == null:
+		var bm := BoxMesh.new(); bm.size = Vector3(0.55, 1.9, 0.3)
+		var mt := StandardMaterial3D.new(); mt.albedo_color = Color("#1b1c1f"); mt.roughness = 0.45; mt.metallic = 0.5
+		var mi := MeshInstance3D.new(); mi.mesh = bm; mi.material_override = mt
+		S["root"].add_child(mi); S["mag"] = mi
+	var ry := Quaternion(Vector3.UP, PI * 0.5)
+	S["mag"].visible = true
+	S["mag"].scale = Vector3.ONE * (1.0 if is_long else 0.62)
+	S["mag"].quaternion = (ry * q).normalized()
+	S["mag"].position = ry * ((pos + q * Vector3(0.1, 0.55, 0.35) / s) * s)
+
 func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 	var G: Dictionary = GState.G
 	var busted: bool = p["pk"] == "player" and G["deadKind"] == "busted"
@@ -303,6 +327,7 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 		curl(S, "Right", 1.35 if w != null else 0.22 * ck, 1.3 if w != null else 0.3 * ck)
 		curl(S, "Left", 0.22 * ck, 0.3 * ck)
 	if S["gun"] == null:
+		if S.get("mag", null) != null: S["mag"].visible = false
 		return
 
 	var H: Dictionary = hold_for(S, S["gunName"], S["gunSc"])
@@ -313,10 +338,15 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 	var full: bool = S["shot"] != null and FULL_BODY.has(S["shot"])
 	var since: float = G["clock"] - float(p.get("shotAt", -9.0))
 	var k: float = minf(1.0, dt * (30.0 if since < 0.3 else 12.0))
+	# recarga: arma sobe para o peito e a mão esquerda troca o carregador
+	var ru: float = -1.0; var re: float = 0.0
+	if p["pk"] == "player" and float(p.get("reT", 0.0)) > 0.0 and float(p.get("reM", 0.0)) > 0.0 and not rpg and not full:
+		ru = clampf(1.0 - float(p["reT"]) / float(p["reM"]), 0.0, 1.0)
+		re = smoothstep(0.0, 0.14, ru) * (1.0 - smoothstep(0.86, 1.0, ru))
 	var t_ga: float = 0.0 if S.get("lowGun", false) else 1.0
 	S["ga"] += (t_ga - S["ga"]) * k
 	if absf(S["ga"] - t_ga) < 0.005: S["ga"] = t_ga
-	var tw: float = 0.0 if full else (1.0 if is_long else (0.0 if (S.get("lowGun", false) or S["target"].has("quickdraw")) else 1.0))
+	var tw: float = 0.0 if full else (1.0 if (is_long or (ru >= 0.0 and ru < 0.9)) else (0.0 if S.get("lowGun", false) else 1.0))
 	S["gw"] += (tw - S["gw"]) * k
 	if absf(S["gw"] - tw) < 0.005: S["gw"] = tw
 
@@ -330,20 +360,29 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 	var reach: float = (skel.get_bone_pose_position(bi["LeftForeArm"]).length() + skel.get_bone_pose_position(bi["LeftHand"]).length()) * 0.97
 	var fm: float = float(M.get("fm", 0.0)) if (M.get("v", 0) or not is_long) else lerpf(minf(float(M.get("fm", 0.0)), 1.1), float(M.get("fm", 0.0)), S["ga"])
 
+	var fix := Quaternion.IDENTITY
 	if gw > 0.0:
 		var cx: float = (sr.x + sl.x) * 0.5; var cy: float = (sr.y + sl.y) * 0.5; var cz: float = (sr.z + sl.z) * 0.5
 		var go: Vector3; var gd: Vector3
 		if rpg:
 			go = Vector3(sr.x - 0.35 * u, sr.y + 1.25 * u, sr.z + 0.6 * u); gd = Vector3(0.0, 0.02, 1.0)
 		elif is_long:
-			go = Vector3(sr.x + 0.55 * u, sr.y + (0.15 - float(M.get("b", 0.0)) * sc) * u, sr.z + clampf(-S["gunBack"] * sc + 0.75, 2.7, 3.7) * u)
+			go = Vector3(sr.x + 0.55 * u, sr.y + (0.72 - float(M.get("b", 0.0)) * sc) * u, sr.z + clampf(-S["gunBack"] * sc + 0.75, 2.7, 3.7) * u)
 			gd = Vector3(0.0, 0.0, 1.0)
 		else:
-			go = Vector3(cx - 0.25 * u, cy + 0.25 * u, cz + 4.75 * u); gd = Vector3(0.0, 0.0, 1.0)
+			go = Vector3(cx - 0.25 * u, cy + 0.75 * u, cz + 4.75 * u); gd = Vector3(0.0, 0.0, 1.0)
+		# acompanha a mira para cima e para baixo, girando em volta dos ombros
+		var ap: float = float(S["m"]["ap"]) * float(S["m"]["aim"]) if S.has("m") else 0.0
+		if absf(ap) > 0.002:
+			var qx := Quaternion(Vector3.RIGHT, ap); var c0 := Vector3(cx, cy, cz)
+			go = c0 + qx * (go - c0); gd = qx * gd
 		if is_long:
 			var go2: Vector3 = go if rpg else Vector3(cx - 1.0 * u, cy - 3.1 * u, cz + 2.35 * u)
 			var gd2: Vector3 = Vector3(0.0, 0.3, 1.0) if rpg else Vector3(0.85, -0.42, 0.42)
 			go = go.lerp(go2, 1.0 - S["ga"]); gd = gd.lerp(gd2, 1.0 - S["ga"])
+		if re > 0.0:
+			go = go.lerp(Vector3(cx - (0.7 if is_long else 0.3) * u, cy - 1.5 * u, cz + (2.5 if is_long else 3.1) * u), re)
+			gd = gd.lerp(Vector3(0.38, 0.34, 1.0), re)
 		var kick: float = (1.0 - since / 0.16) * (1.7 if (w == "shotgun" or w == "sniper" or rpg) else (1.0 if w == "pistol" else 0.5)) if (since >= 0.0 and since < 0.16) else 0.0
 		if kick > 0.0:
 			go.z -= 0.3 * u * kick; gd.y += 0.07 * kick
@@ -351,13 +390,15 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 		var gb: Vector3 = gd.cross(Vector3.UP).normalized()
 		var ga: Vector3 = gb.cross(gd)
 		var gq: Quaternion = Basis(gd, ga, gb).get_rotation_quaternion().normalized()
+		if re > 0.0: gq = (Quaternion(gd, -0.55 * re) * gq).normalized() # vira a arma para ver o encaixe
 		var gt: Vector3 = H["lp"]
 		if H["lx"] != 0: gt.x += fm * sc
 		var rel: Vector3 = (gq * (gt * u)) + go - sl
 		var far: float = rel.length() - reach
 		if far > 0.0:
 			go -= rel.normalized() * minf(far, 2.5 * u)
-		arm_ik(S, P, Q, "Right", (gq * (H["rp"] * u)) + go, (gq * H["rq"]).normalized(), Vector3(-0.75, -1.0, -0.15), gw)
+		var cot: float = lerpf(1.0, clampf(0.85 - float(M["t"]), 0.15, 0.7), S["ga"] * (1.0 - re)) if is_long and not rpg else 1.0 # cotovelo mais aberto quando o cabo é deitado
+		fix = arm_ik(S, P, Q, "Right", (gq * (H["rp"] * u)) + go, (gq * H["rq"]).normalized(), Vector3(-0.75, -cot, -0.15), gw, 1.05)
 
 	if not is_long and gw < 1.0 and not full:
 		var ra_q: Quaternion = skel.get_bone_pose_rotation(bi["RightArm"])
@@ -368,7 +409,7 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 	_ik_node(S, P, Q, "RightArm", "RightShoulder")
 	_ik_node(S, P, Q, "RightForeArm", "RightArm")
 	_ik_node(S, P, Q, "RightHand", "RightForeArm")
-	var gq_final: Quaternion = (Q["RightHand"] * H["rq"].inverse()).normalized()
+	var gq_final: Quaternion = (Quaternion.IDENTITY.slerp(fix.inverse(), gw) * Q["RightHand"] * H["rq"].inverse()).normalized()
 	var go_final: Vector3 = (gq_final * (H["rp"] * -u)) + P["RightHand"]
 	if gw > 0.0:
 		var x_v: float = float(M["f"][0]) if H["lx"] != 0 else 0.0
@@ -380,7 +421,22 @@ func place_char_gun(p: Dictionary, S: Dictionary, dt: float) -> void:
 			if H["lx"] == 0 or x_v <= fm or gt.distance_to(sl) <= reach:
 				break
 			x_v = maxf(fm, x_v - (float(M["f"][0]) - fm) * 0.25)
-		arm_ik(S, P, Q, "Left", gt, (gq_final * H["lq"]).normalized(), Vector3(0.45, -1.0, 0.0), gw)
+		var pente: bool = false
+		if ru >= 0.0:
+			var enc: Vector3 = (gq_final * (Vector3((0.95 if is_long else 0.0) * sc, -0.95 * sc, 0.0) * u)) + go_final - (gq_final * (Vector3(0.0, 0.25, 0.0) * u))
+			var cinto: Vector3 = P["Hips"] + Vector3(1.5, 1.3, 1.5) * u
+			var v: float = 0.0; var longe: float = 0.0 # 0 na arma, 1 no encaixe; longe: 0 encaixe, 1 cinto
+			if w == "shotgun": # cartucho por cartucho
+				v = smoothstep(0.08, 0.2, ru) * (1.0 - smoothstep(0.84, 0.95, ru))
+				longe = 0.5 - 0.5 * cos(clampf((ru - 0.14) / 0.7, 0.0, 1.0) * TAU * 3.0); longe *= 0.8
+			else:
+				v = smoothstep(0.06, 0.2, ru) * (1.0 - smoothstep(0.76, 0.92, ru))
+				longe = smoothstep(0.24, 0.42, ru) * (1.0 - smoothstep(0.46, 0.66, ru))
+				pente = ru > 0.2 and ru < 0.68
+			gt = gt.lerp(enc.lerp(cinto, longe), v)
+			if ru > 0.7 and ru < 0.8 and w != "shotgun": gt.y += sin((ru - 0.7) / 0.1 * PI) * 0.35 * u # tapa para travar
+		fix = arm_ik(S, P, Q, "Left", gt, (gq_final * H["lq"]).normalized(), Vector3(0.45, -1.0, 0.0), gw, 1.15 if (is_long or ru >= 0.0) else 9.0)
+		_mag(S, pente, gt, gq_final, s, is_long)
 	curl(S, "Left", lerpf(0.22, 1.2 if (is_long and not M.get("v", 0)) else 1.25, gw), lerpf(0.3, 1.15 if (is_long and not M.get("v", 0)) else 1.2, gw))
 	var ry := Quaternion(Vector3.UP, PI * 0.5)
 	S["gun"].position = ry * (go_final * s)

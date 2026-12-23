@@ -82,7 +82,7 @@ func init_audio() -> void:
 	if int(AU["station"]) > 0:
 		live_radio.select_station(int(AU["station"]))
 	# Pré-gera os SFX mais comuns e inicia thread para sintetizar as 3 rádios sem travar
-	for k in ["click", "beep", "go", "pistol", "smg", "punch", "whoosh", "door"]:
+	for k in ["click", "beep", "go", "pistol", "smg", "punch", "whoosh", "door", "hsBody", "hsHead"]:
 		_get_sfx(k)
 	_music_thread = Thread.new()
 	_music_thread.start(_bake_radios_thread)
@@ -601,6 +601,11 @@ func _get_sfx(name: String) -> AudioStreamWAV:
 			_mix_noise(buf, 0.0, 0.06, 900.0, "bandpass", 0.4, 1.0)
 		"whoosh":
 			_mix_noise(buf, 0.0, 0.11, 1100.0, "bandpass", 0.16, 1.2)
+		"hsBody":
+			_mix_tone(buf, 0.0, 1500.0, 0.035, "triangle", 0.22, 1100.0)
+		"hsHead":
+			_mix_tone(buf, 0.0, 2300.0, 0.09, "triangle", 0.26, 1900.0)
+			_mix_tone(buf, 0.03, 3100.0, 0.1, "sine", 0.14)
 		"hit":
 			_mix_noise(buf, 0.0, 0.12, 500.0, "lowpass", 0.6)
 		"crash":

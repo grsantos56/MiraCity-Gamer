@@ -50,6 +50,7 @@ func _ready() -> void:
 	GState.ai = MiradorAI.new()
 	GState.combat = MiradorCombat.new()
 	GState.melee = MiradorMelee.new()
+	GState.aim = MiradorAim.new()
 	GState.player_ctrl = MiradorPlayer.new()
 	GState.dogs = preload("res://scripts/sim/dogs.gd").new()
 	add_child(GState.dogs)
@@ -322,6 +323,7 @@ func _update_sim(dt: float) -> void:
 	G["time"] += dt * (0.5 if (G["time"] > 1020.0 and G["time"] < 1170.0) else 1.0)
 	if G["time"] >= 1440.0: G["time"] -= 1440.0
 
+	GState.aim.tick(dt)
 	GState.player_ctrl.update_player(dt)
 	GState.jobs.update_careers(dt)
 

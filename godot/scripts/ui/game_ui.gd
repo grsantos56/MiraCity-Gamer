@@ -12,6 +12,7 @@ var hud: MiradorHUD = null
 var full_map: MiradorFullMap = null
 
 var dialog_open: bool = false
+var _dlg_area: Control = null
 var _dlg_q: Array = []
 var _dlg_cb: Variant = null
 var _dlg_t: int = 0
@@ -62,6 +63,8 @@ var _pause_modal: Control = null
 var _pause_info: Label = null
 var _p_sound: Button = null
 var _p_gfx: Button = null
+var _p_aim: Button = null
+var _p_num: Button = null
 var _p_cam: Button = null
 var _p_job: Button = null
 var _p_new: Button = null
@@ -316,16 +319,23 @@ func _build_dialog() -> void:
 	_dlg_box.add_theme_stylebox_override("panel", _style_box(Color(0.055, 0.04, 0.133, 0.94), Color(1, 1, 1, 0.2), 16, 2, 14))
 	_dlg_box.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_dlg_box.offset_left = 120; _dlg_box.offset_right = -120; _dlg_box.offset_bottom = -16; _dlg_box.offset_top = -126
-	_dlg_box.gui_input.connect(func(ev: InputEvent):
+	# clicar em qualquer lugar avança a conversa (menos nos botões de pausa, mapa e rádio, no alto)
+	_dlg_area = Control.new()
+	_dlg_area.visible = false
+	_dlg_area.set_anchors_preset(Control.PRESET_FULL_RECT); _dlg_area.offset_top = 60
+	add_child(_dlg_area)
+	var on_click: Callable = func(ev: InputEvent):
 		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and ev.pressed):
 			if Time.get_ticks_msec() - _dlg_t >= 280:
 				GState.audio.sfx("click", 0.0, 0.0, 0.6)
-				next_line())
+				next_line()
+	_dlg_area.gui_input.connect(on_click); _dlg_box.gui_input.connect(on_click)
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 12)
 	_dlg_box.add_child(hbox)
 
 	_dlg_av_panel = PanelContainer.new()
+	_dlg_av_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dlg_av_panel.custom_minimum_size = Vector2(54, 54)
 	_dlg_av_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_dlg_av_lbl = Label.new()
@@ -348,10 +358,10 @@ func _build_dialog() -> void:
 	_dlg_txt.add_theme_font_size_override("font_size", 16)
 	vbox.add_child(_dlg_txt)
 	var hint := Label.new()
-	hint.text = "toque para continuar ▸"
+	hint.text = "toque para continuar ▸" if OS.has_feature("mobile") else "clique ou aperte Espaço para continuar ▸"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_color", COL_SUN)
 	vbox.add_child(hint)
 	add_child(_dlg_box)
 
@@ -511,6 +521,15 @@ func _build_pause_modal() -> void:
 		GState.renderer.cycle_cam_mode()
 		_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label())
 	_p_cfg_box.add_child(_p_cam)
+
+	_p_aim = _make_btn("", false, 12)
+	_p_aim.pressed.connect(func():
+		GState.aim.level = (GState.aim.level + 1) % 3; GState.aim.release(); GState.aim.save_cfg(); _aim_labels())
+	_p_cfg_box.add_child(_p_aim)
+	_p_num = _make_btn("", false, 12)
+	_p_num.pressed.connect(func():
+		GState.aim.numbers = not GState.aim.numbers; GState.aim.save_cfg(); _aim_labels())
+	_p_cfg_box.add_child(_p_num)
 
 	_p_job = _make_btn("Encerrar bico atual", false, 12, Color("#ffa94d"))
 	_p_job.visible = false
@@ -893,7 +912,7 @@ func dialog(lines: Array, cb: Callable = Callable()) -> void:
 
 func next_line() -> void:
 	if _dlg_q.is_empty():
-		_dlg_box.visible = false; dialog_open = false
+		_dlg_box.visible = false; _dlg_area.visible = false; dialog_open = false
 		var cb: Variant = _dlg_cb; _dlg_cb = null
 		if cb is Callable and cb.is_valid(): cb.call()
 		return
@@ -903,7 +922,7 @@ func next_line() -> void:
 	_dlg_av_lbl.text = str(who["l"])
 	_dlg_who.text = str(who["n"])
 	_dlg_txt.text = txt
-	_dlg_box.visible = true
+	_dlg_box.visible = true; _dlg_area.visible = true
 	_dlg_t = Time.get_ticks_msec()
 
 func hide_hints() -> void:
@@ -1046,6 +1065,10 @@ func _select_pause_tab(tab: String) -> void:
 	elif tab == "prog": _show_progress()
 	elif tab == "stats": _show_stats()
 
+func _aim_labels() -> void:
+	_p_aim.text = "Ajuda na mira: " + str(MiradorAim.LABELS[GState.aim.level])
+	_p_num.text = "Números de dano: " + ("ligados" if GState.aim.numbers else "desligados")
+
 func toggle_pause() -> void:
 	if GState.G["mode"] != "play": return
 	if _pause_modal.visible:
@@ -1055,7 +1078,7 @@ func toggle_pause() -> void:
 	_pause_info.text = "História %d/%d · %.1f%% · %s" % [P["mainD"], P["mainN"], P["pct"] * 100.0, GMath.fmt_money(GState.G["money"])]
 	_p_job.visible = GState.missions.M != null and GState.missions.M["def"].has("job")
 	_p_sound.text = "Som: " + ("ligado" if GState.audio.AU["on"] else "desligado")
-	_p_gfx.text = GState.renderer.gfx_label()
+	_p_gfx.text = GState.renderer.gfx_label(); _aim_labels()
 	_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label()
 	_p_new.text = "Novo jogo (apagar progresso)"; _new_confirm = false
 	_select_pause_tab("cfg")
@@ -1164,6 +1187,7 @@ func _show_help() -> void:
 	_p_extra.add_child(sec2)
 	var tips: Array = [
 		["Carrinhos de Lanche (L)", "Espalhados perto de casa, hospital, delegacia, oficinas e praças. Por R$ 15 você recupera +45 de vida e enche o fôlego."],
+		["Mirar na cabeça", "Segure o botão direito: a mira encosta no peito do inimigo. Puxe o mouse para cima para soltar e subir até a cabeça, que causa muito mais dano. A ajuda na mira muda em Configurações."],
 		["Fôlego", "A barra verde-água abaixo da vida esgota ao correr com Shift. Se zerar, descanse um pouco ou ande devagar para recuperar."],
 		["História e Bicos", "Letras grandes no mapa são missões da história (5 atos). Letras menores são bicos com 100 níveis cada."],
 		["Polícia (Estrelas)", "Fique fora da visão das viaturas até as estrelas sumirem ou passe na Pintura (P) para limpar o nível de procurado."],
