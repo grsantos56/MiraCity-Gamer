@@ -51,6 +51,16 @@ var m3d_cache: Dictionary = {}
 var gun_cache: Dictionary = {}
 var gun_mat: StandardMaterial3D = null
 var vc_mat: StandardMaterial3D = null
+var car_vc_mat: StandardMaterial3D = null
+var pole_mat: StandardMaterial3D = null
+var palm_mat: StandardMaterial3D = null
+var glass_mat: StandardMaterial3D = null
+var pickup_gold_mat: StandardMaterial3D = null
+var pickup_gloss_mat: StandardMaterial3D = null
+var vend_glass_mat: StandardMaterial3D = null
+var vend_glow_mat: StandardMaterial3D = null
+var wheel_tire_mat: StandardMaterial3D = null
+var wheel_rim_mat: StandardMaterial3D = null
 var lb_mesh: BoxMesh = null
 var lb_mesh_s: BoxMesh = null
 var lb_red: StandardMaterial3D = null
@@ -74,47 +84,150 @@ func init_shared_mats() -> void:
 	vc_mat = StandardMaterial3D.new()
 	vc_mat.vertex_color_use_as_albedo = true
 	vc_mat.vertex_color_is_srgb = false
-	vc_mat.roughness = 1.0
-	vc_mat.metallic = 0.0
+	vc_mat.roughness = 0.72
+	vc_mat.metallic = 0.06
 	vc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+
+	car_vc_mat = StandardMaterial3D.new()
+	car_vc_mat.vertex_color_use_as_albedo = true
+	car_vc_mat.vertex_color_is_srgb = false
+	car_vc_mat.roughness = 0.30
+	car_vc_mat.metallic = 0.28
+	car_vc_mat.clearcoat_enabled = true
+	car_vc_mat.clearcoat = 0.88
+	car_vc_mat.clearcoat_roughness = 0.12
+
+	pole_mat = StandardMaterial3D.new()
+	pole_mat.vertex_color_use_as_albedo = true
+	pole_mat.vertex_color_is_srgb = false
+	pole_mat.roughness = 0.42
+	pole_mat.metallic = 0.56
+
+	palm_mat = StandardMaterial3D.new()
+	palm_mat.vertex_color_use_as_albedo = true
+	palm_mat.vertex_color_is_srgb = false
+	palm_mat.roughness = 0.62
+	palm_mat.metallic = 0.0
+	palm_mat.rim_enabled = true
+	palm_mat.rim = 0.22
+	palm_mat.rim_tint = 0.45
+
+	glass_mat = StandardMaterial3D.new()
+	glass_mat.vertex_color_use_as_albedo = true
+	glass_mat.vertex_color_is_srgb = false
+	glass_mat.roughness = 0.06
+	glass_mat.metallic = 0.22
+	glass_mat.clearcoat_enabled = true
+	glass_mat.clearcoat = 0.95
+	glass_mat.clearcoat_roughness = 0.06
+
+	pickup_gold_mat = StandardMaterial3D.new()
+	pickup_gold_mat.vertex_color_use_as_albedo = true
+	pickup_gold_mat.vertex_color_is_srgb = false
+	pickup_gold_mat.roughness = 0.18
+	pickup_gold_mat.metallic = 0.92
+	pickup_gold_mat.emission_enabled = true
+	pickup_gold_mat.emission = Color("#ffbe24")
+	pickup_gold_mat.emission_energy_multiplier = 0.55
+
+	pickup_gloss_mat = StandardMaterial3D.new()
+	pickup_gloss_mat.vertex_color_use_as_albedo = true
+	pickup_gloss_mat.vertex_color_is_srgb = false
+	pickup_gloss_mat.roughness = 0.26
+	pickup_gloss_mat.metallic = 0.24
+	pickup_gloss_mat.clearcoat_enabled = true
+	pickup_gloss_mat.clearcoat = 0.5
+
+	vend_glass_mat = StandardMaterial3D.new()
+	vend_glass_mat.albedo_color = Color(0.84, 0.95, 1.0, 0.26)
+	vend_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	vend_glass_mat.roughness = 0.05
+	vend_glass_mat.metallic = 0.15
+	vend_glass_mat.clearcoat_enabled = true
+	vend_glass_mat.clearcoat = 1.0
+
+	vend_glow_mat = StandardMaterial3D.new()
+	vend_glow_mat.vertex_color_use_as_albedo = true
+	vend_glow_mat.vertex_color_is_srgb = false
+	vend_glow_mat.roughness = 0.25
+	vend_glow_mat.emission_enabled = true
+	vend_glow_mat.emission = Color("#ffecd0")
+	vend_glow_mat.emission_energy_multiplier = 1.15
+
+	wheel_tire_mat = StandardMaterial3D.new()
+	wheel_tire_mat.vertex_color_use_as_albedo = true
+	wheel_tire_mat.vertex_color_is_srgb = false
+	wheel_tire_mat.roughness = 0.88
+	wheel_tire_mat.metallic = 0.0
+
+	wheel_rim_mat = StandardMaterial3D.new()
+	wheel_rim_mat.vertex_color_use_as_albedo = true
+	wheel_rim_mat.vertex_color_is_srgb = false
+	wheel_rim_mat.roughness = 0.24
+	wheel_rim_mat.metallic = 0.86
 
 	gun_mat = StandardMaterial3D.new()
 	gun_mat.vertex_color_use_as_albedo = true
 	gun_mat.vertex_color_is_srgb = false
-	gun_mat.roughness = 0.5
-	gun_mat.metallic = 0.25
+	gun_mat.roughness = 0.36
+	gun_mat.metallic = 0.62
 
 	lb_mesh = BoxMesh.new(); lb_mesh.size = Vector3(4.0, 2.4, 5.5)
 	lb_mesh_s = BoxMesh.new(); lb_mesh_s.size = Vector3(3.4, 0.9, 4.6)
-	lb_red = StandardMaterial3D.new(); lb_red.albedo_color = Color("#ff2020"); lb_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lb_blue = StandardMaterial3D.new(); lb_blue.albedo_color = Color("#2060ff"); lb_blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lb_off = StandardMaterial3D.new(); lb_off.albedo_color = Color("#553333"); lb_off.roughness = 1.0
+	lb_red = StandardMaterial3D.new(); lb_red.albedo_color = Color("#ff2020"); lb_red.emission_enabled = true; lb_red.emission = Color("#ff2020"); lb_red.emission_energy_multiplier = 3.2; lb_red.roughness = 0.2
+	lb_blue = StandardMaterial3D.new(); lb_blue.albedo_color = Color("#2060ff"); lb_blue.emission_enabled = true; lb_blue.emission = Color("#2070ff"); lb_blue.emission_energy_multiplier = 3.2; lb_blue.roughness = 0.2
+	lb_off = StandardMaterial3D.new(); lb_off.albedo_color = Color("#553333"); lb_off.roughness = 0.45; lb_off.metallic = 0.15
 
 	hl_mesh = BoxMesh.new(); hl_mesh.size = Vector3(0.45, 1.05, 2.35)
 	hl_moto_mesh = BoxMesh.new(); hl_moto_mesh.size = Vector3(0.45, 1.05, 1.35)
 	tl_mesh = BoxMesh.new(); tl_mesh.size = Vector3(0.45, 0.95, 2.2)
 	tl_moto_mesh = BoxMesh.new(); tl_moto_mesh.size = Vector3(0.4, 0.70, 1.05)
-	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.95, 0.78, 0.92); hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; hl_mat.disable_fog = true
-	tl_mat = StandardMaterial3D.new(); tl_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.88); tl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; tl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; tl_mat.disable_fog = true
+	hl_mat = StandardMaterial3D.new(); hl_mat.albedo_color = Color(1.0, 0.96, 0.82, 0.95); hl_mat.emission_enabled = true; hl_mat.emission = Color(1.0, 0.95, 0.78); hl_mat.emission_energy_multiplier = 2.6; hl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; hl_mat.disable_fog = true; hl_mat.roughness = 0.1
+	tl_mat = StandardMaterial3D.new(); tl_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.92); tl_mat.emission_enabled = true; tl_mat.emission = Color(1.0, 0.18, 0.10); tl_mat.emission_energy_multiplier = 2.2; tl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; tl_mat.disable_fog = true; tl_mat.roughness = 0.15
 
 # ---------- construtor de geometria (GB) ----------
 func gb_new() -> Dictionary:
-	return {"p": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "u": PackedVector2Array(), "i": PackedInt32Array()}
+	return {"p": PackedVector3Array(), "n": PackedVector3Array(), "t": PackedFloat32Array(), "c": PackedColorArray(), "u": PackedVector2Array(), "i": PackedInt32Array()}
 
 func gb_poly(g: Dictionary, vs: Array, col: Color, uvs: Variant = null) -> void:
 	var a: Vector3 = vs[0]; var b: Vector3 = vs[1]; var c: Vector3 = vs[2]
-	var n: Vector3 = (b - a).cross(c - a)
+	var e1: Vector3 = b - a; var e2: Vector3 = c - a
+	var n: Vector3 = e1.cross(e2)
 	var l: float = n.length()
 	n = n / l if l > 1e-6 else Vector3.UP
+	# Calcula tangente exata por face para normal mapping PBR
+	var tang: Vector3
+	var sign_w: float = 1.0
+	if uvs != null and uvs.size() >= 6:
+		var du1: float = float(uvs[2]) - float(uvs[0])
+		var dv1: float = (1.0 - float(uvs[3])) - (1.0 - float(uvs[1]))
+		var du2: float = float(uvs[4]) - float(uvs[0])
+		var dv2: float = (1.0 - float(uvs[5])) - (1.0 - float(uvs[1]))
+		var det: float = du1 * dv2 - du2 * dv1
+		if absf(det) > 1e-6:
+			var inv_d: float = 1.0 / det
+			var raw_t: Vector3 = (e1 * dv2 - e2 * dv1) * inv_d
+			var raw_b: Vector3 = (e2 * du1 - e1 * du2) * inv_d
+			tang = (raw_t - n * n.dot(raw_t)).normalized()
+			if tang.length_squared() < 0.01:
+				tang = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+			sign_w = -1.0 if n.cross(tang).dot(raw_b) < 0.0 else 1.0
+		else:
+			tang = e1.normalized() if e1.length_squared() > 1e-6 else Vector3.RIGHT
+	else:
+		tang = e1.normalized() if e1.length_squared() > 1e-6 else n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+
 	var base: int = g["p"].size()
 	var p_arr: PackedVector3Array = g["p"]
 	var n_arr: PackedVector3Array = g["n"]
+	var t_arr: PackedFloat32Array = g["t"]
 	var c_arr: PackedColorArray = g["c"]
 	var u_arr: PackedVector2Array = g["u"]
 	var i_arr: PackedInt32Array = g["i"]
 	for k in range(vs.size()):
 		p_arr.append(vs[k])
 		n_arr.append(n)
+		t_arr.append(tang.x); t_arr.append(tang.y); t_arr.append(tang.z); t_arr.append(sign_w)
 		c_arr.append(col)
 		if uvs != null:
 			# Godot UV.y = 1 - Three.js UV.y (for flipY=true textures)
@@ -183,11 +296,49 @@ func gb_geo(g: Dictionary) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = g["p"]
 	arrays[Mesh.ARRAY_NORMAL] = g["n"]
+	if g.has("t") and g["t"].size() == g["p"].size() * 4:
+		arrays[Mesh.ARRAY_TANGENT] = g["t"]
 	arrays[Mesh.ARRAY_COLOR] = g["c"]
 	arrays[Mesh.ARRAY_TEX_UV] = g["u"]
 	arrays[Mesh.ARRAY_INDEX] = g["i"]
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+func compute_tangents(P: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, I: PackedInt32Array) -> PackedFloat32Array:
+	var n: int = P.size()
+	var tan1 := PackedVector3Array(); tan1.resize(n); tan1.fill(Vector3.ZERO)
+	var tan2 := PackedVector3Array(); tan2.resize(n); tan2.fill(Vector3.ZERO)
+	var t_idx: int = 0
+	var ic: int = I.size()
+	while t_idx + 2 < ic:
+		var i0: int = I[t_idx]; var i1: int = I[t_idx + 1]; var i2: int = I[t_idx + 2]
+		var v0: Vector3 = P[i0]; var v1: Vector3 = P[i1]; var v2: Vector3 = P[i2]
+		var w0: Vector2 = UV[i0]; var w1: Vector2 = UV[i1]; var w2: Vector2 = UV[i2]
+		var x1: float = v1.x - v0.x; var x2: float = v2.x - v0.x
+		var y1: float = v1.y - v0.y; var y2: float = v2.y - v0.y
+		var z1: float = v1.z - v0.z; var z2: float = v2.z - v0.z
+		var s1: float = w1.x - w0.x; var s2: float = w2.x - w0.x
+		var t1: float = w1.y - w0.y; var t2: float = w2.y - w0.y
+		var det: float = s1 * t2 - s2 * t1
+		if absf(det) > 1e-7:
+			var r: float = 1.0 / det
+			var sdir := Vector3((t2 * x1 - t1 * x2) * r, (t2 * y1 - t1 * y2) * r, (t2 * z1 - t1 * z2) * r)
+			var tdir := Vector3((s1 * x2 - s2 * x1) * r, (s1 * y2 - s2 * y1) * r, (s1 * z2 - s2 * z1) * r)
+			tan1[i0] += sdir; tan1[i1] += sdir; tan1[i2] += sdir
+			tan2[i0] += tdir; tan2[i1] += tdir; tan2[i2] += tdir
+		t_idx += 3
+	var out := PackedFloat32Array(); out.resize(n * 4)
+	for i in range(n):
+		var nv: Vector3 = N[i]
+		var tv: Vector3 = tan1[i]
+		var orth: Vector3 = tv - nv * nv.dot(tv)
+		if orth.length_squared() < 1e-6:
+			orth = nv.cross(Vector3.UP if absf(nv.y) < 0.9 else Vector3.RIGHT)
+		orth = orth.normalized()
+		var w_s: float = -1.0 if nv.cross(tv).dot(tan2[i]) < 0.0 else 1.0
+		var o: int = i * 4
+		out[o] = orth.x; out[o + 1] = orth.y; out[o + 2] = orth.z; out[o + 3] = w_s
+	return out
 
 func roof_tint(c: Color) -> Color:
 	return Color(c.r * 0.4 + 0.6, c.g * 0.4 + 0.6, c.b * 0.4 + 0.6, 1.0)
@@ -218,13 +369,33 @@ func add_building_3d(g: Dictionary, g_roof: Dictionary, g_flat: Dictionary, b: D
 			if p_arr[q].y < Y0 + 1.0:
 				c_arr[q] = bc
 
+	# Rodapé / embasamento de concreto 3D nas paredes (dá volume e ancoragem no chão)
+	if b["kind"] != "container":
+		var plinth_c: Color = GMath.cmul(wall, 0.52)
+		var wrld_b: Variant = GState.world
+		for i in range(n):
+			var a: Variant = P[i]; var c: Variant = P[(i + 1) % n]
+			var ex: float = c[0] - a[0]; var ey: float = c[1] - a[1]
+			var el: float = sqrt(ex * ex + ey * ey)
+			if el < 4.0: continue
+			var nx: float = -ey / el; var ny: float = ex / el
+			if ((a[0] + c[0]) * 0.5 + nx - b["cx"]) * nx + ((a[1] + c[1]) * 0.5 + ny - b["cy"]) * ny < 0.0:
+				nx = -nx; ny = -ny
+			var ax: float = a[0] + nx * 0.7; var az: float = a[1] + ny * 0.7
+			var cx0: float = c[0] + nx * 0.7; var cz0: float = c[1] + ny * 0.7
+			var ga_p: float = wrld_b.ground_h(a[0], a[1]); var gc_p: float = wrld_b.ground_h(c[0], c[1])
+			var ph: float = minf(H - 2.0, maxf(ga_p, gc_p) + 4.5)
+			if ph > Y0 + 1.5:
+				gb_out(g, [Vector3(ax, Y0, az), Vector3(cx0, Y0, cz0), Vector3(cx0, ph, cz0), Vector3(ax, ph, az)], plinth_c, null, ref)
+				gb_out(g, [Vector3(a[0], ph, a[1]), Vector3(c[0], ph, c[1]), Vector3(cx0, ph, cz0), Vector3(ax, ph, az)], GMath.cmul(plinth_c, 1.25), null, Vector3(b["cx"], Y0 - 50.0, b["cy"]))
+
 	if b["kind"] == "house" and n == 4:
 		var Q: Array = []
 		for p in P:
 			var dx: float = p[0] - b["cx"]; var dy: float = p[1] - b["cy"]
 			var l: float = sqrt(dx * dx + dy * dy)
 			if l == 0.0: l = 1.0
-			Q.append([p[0] + dx / l * 3.0, p[1] + dy / l * 3.0])
+			Q.append([p[0] + dx / l * 3.6, p[1] + dy / l * 3.6])
 		var L01: float = GMath.dist(Q[0][0], Q[0][1], Q[1][0], Q[1][1])
 		var L12: float = GMath.dist(Q[1][0], Q[1][1], Q[2][0], Q[2][1])
 		var q: Array = Q if L01 >= L12 else [Q[1], Q[2], Q[3], Q[0]]
@@ -239,6 +410,14 @@ func add_building_3d(g: Dictionary, g_roof: Dictionary, g_flat: Dictionary, b: D
 		var rl: Color = roof_tint(roof)
 		gb_out(g_roof, [Vector3(q[0][0], H, q[0][1]), Vector3(q[1][0], H, q[1][1]), Vector3(m12[0], top, m12[1]), Vector3(m30[0], top, m30[1])], rl, [0.0, 0.0, ln, 0.0, ln, sl, 0.0, sl], rref)
 		gb_out(g_roof, [Vector3(q[2][0], H, q[2][1]), Vector3(q[3][0], H, q[3][1]), Vector3(m30[0], top, m30[1]), Vector3(m12[0], top, m12[1])], GMath.cmul(rl, 0.84), [0.0, 0.0, ln, 0.0, ln, sl, 0.0, sl], rref)
+		# Cumeeira cerâmica 3D no topo do telhado
+		var rdx: float = m12[0] - m30[0]; var rdy: float = m12[1] - m30[1]
+		var rlen: float = sqrt(rdx * rdx + rdy * rdy)
+		if rlen > 2.0:
+			var rnx: float = -rdy / rlen * 1.4; var rny: float = rdx / rlen * 1.4
+			var ridge_c: Color = GMath.cmul(rl, 0.92)
+			gb_out(g_roof, [Vector3(m30[0] + rnx, top - 0.5, m30[1] + rny), Vector3(m12[0] + rnx, top - 0.5, m12[1] + rny), Vector3(m12[0], top + 1.4, m12[1]), Vector3(m30[0], top + 1.4, m30[1])], ridge_c, [0.0, 0.0, ln, 0.0, ln, 0.15, 0.0, 0.15], rref)
+			gb_out(g_roof, [Vector3(m12[0] - rnx, top - 0.5, m12[1] - rny), Vector3(m30[0] - rnx, top - 0.5, m30[1] - rny), Vector3(m30[0], top + 1.4, m30[1]), Vector3(m12[0], top + 1.4, m12[1])], GMath.cmul(ridge_c, 0.82), [0.0, 0.0, ln, 0.0, ln, 0.15, 0.0, 0.15], rref)
 		gb_out(g, [Vector3(q[1][0], H, q[1][1]), Vector3(q[2][0], H, q[2][1]), Vector3(m12[0], top, m12[1])], GMath.cmul(wall, 0.9), null, rref)
 		gb_out(g, [Vector3(q[3][0], H, q[3][1]), Vector3(q[0][0], H, q[0][1]), Vector3(m30[0], top, m30[1])], GMath.cmul(wall, 0.9), null, rref)
 		gb_out(g_roof, [Vector3(Q[0][0], H, Q[0][1]), Vector3(Q[1][0], H, Q[1][1]), Vector3(Q[2][0], H, Q[2][1]), Vector3(Q[3][0], H, Q[3][1])], GMath.cmul(rl, 0.45), null, Vector3(b["cx"], H + 50.0, b["cy"]))
@@ -250,15 +429,40 @@ func add_building_3d(g: Dictionary, g_roof: Dictionary, g_flat: Dictionary, b: D
 			gb_out(g_flat, [Vector3(P[0][0], H, P[0][1]), Vector3(P[i][0], H, P[i][1]), Vector3(P[i + 1][0], H, P[i + 1][1])], rt, uvs, ref2)
 		if b["kind"] == "shop" or b["kind"] == "special" or b["kind"] == "garage" or b["kind"] == "warehouse":
 			var pc: Color = GMath.cmul(wall, 0.82)
+			var lip_c: Color = GMath.cmul(wall, 0.96)
 			for i in range(n):
 				var a: Variant = P[i]; var c: Variant = P[(i + 1) % n]
-				gb_out(g, [Vector3(a[0], H, a[1]), Vector3(c[0], H, c[1]), Vector3(c[0], H + 5.0, c[1]), Vector3(a[0], H + 5.0, a[1])], pc, null, ref)
+				gb_out(g, [Vector3(a[0], H, a[1]), Vector3(c[0], H, c[1]), Vector3(c[0], H + 5.5, c[1]), Vector3(a[0], H + 5.5, a[1])], pc, null, ref)
+				# Friso / moldura da platibanda no topo
+				var ex: float = c[0] - a[0]; var ey: float = c[1] - a[1]
+				var el: float = sqrt(ex * ex + ey * ey)
+				if el > 4.0:
+					var nx: float = -ey / el; var ny: float = ex / el
+					if ((a[0] + c[0]) * 0.5 + nx - b["cx"]) * nx + ((a[1] + c[1]) * 0.5 + ny - b["cy"]) * ny < 0.0:
+						nx = -nx; ny = -ny
+					var ox0: float = a[0] + nx * 1.4; var oz0: float = a[1] + ny * 1.4
+					var ox1: float = c[0] + nx * 1.4; var oz1: float = c[1] + ny * 1.4
+					gb_out(g, [Vector3(ox0, H + 4.4, oz0), Vector3(ox1, H + 4.4, oz1), Vector3(ox1, H + 6.1, oz1), Vector3(ox0, H + 6.1, oz0)], lip_c, null, ref)
+					gb_out(g, [Vector3(a[0], H + 6.1, a[1]), Vector3(c[0], H + 6.1, c[1]), Vector3(ox1, H + 6.1, oz1), Vector3(ox0, H + 6.1, oz0)], lip_c, null, Vector3(b["cx"], Y0 - 50.0, b["cy"]))
+			# Detalhes realistas na laje: caixa d'água azul/cinza e condensadora de ar-condicionado
+			var sd_b: float = float(b["seed"])
+			var cx_b: float = float(b["cx"]); var cz_b: float = float(b["cy"])
+			if sd_b > 0.28:
+				var tx_r: float = cx_b + (sd_b - 0.5) * 12.0
+				var tz_r: float = cz_b + (fmod(sd_b * 7.3, 1.0) - 0.5) * 12.0
+				var tank_c: Color = c3("#1f6ea8") if sd_b > 0.55 else c3("#7f878f")
+				gb_box(g_flat, tx_r - 5.5, H, tz_r - 5.5, tx_r + 5.5, H + 2.5, tz_r + 5.5, c3("#9aa0a6"))
+				gb_box(g_flat, tx_r - 4.6, H + 2.5, tz_r - 4.6, tx_r + 4.6, H + 10.5, tz_r + 4.6, tank_c, {"top": GMath.cmul(tank_c, 1.15)})
+			if sd_b < 0.72:
+				var ax_r: float = cx_b - (sd_b - 0.35) * 14.0
+				var az_r: float = cz_b - (fmod(sd_b * 13.7, 1.0) - 0.5) * 12.0
+				gb_box(g_flat, ax_r - 3.5, H, az_r - 2.4, ax_r + 3.5, H + 4.6, az_r + 2.4, c3("#d8dce0"), {"top": c3("#aeb5bc")})
 		if b["kind"] == "shop" and n == 4:
 			var a: Variant = P[0]; var c: Variant = P[1]
 			var nx: float = -(c[1] - a[1]); var ny: float = c[0] - a[0]
 			var l: float = sqrt(nx * nx + ny * ny)
 			if l == 0.0: l = 1.0
-			var ox: float = nx / l * 10.0; var oy: float = ny / l * 10.0
+			var ox: float = nx / l * 10.5; var oy: float = ny / l * 10.5
 			if (a[0] + ox - b["cx"]) * ox + (a[1] + oy - b["cy"]) * oy < 0.0:
 				ox = -ox; oy = -oy
 			var aw_cols: Array = ["#d84315", "#1565c0", "#2e7d32", "#f9a825", "#6a1b9a"]
@@ -266,6 +470,8 @@ func add_building_3d(g: Dictionary, g_roof: Dictionary, g_flat: Dictionary, b: D
 			var wrld: Variant = GState.world
 			var ga: float = wrld.ground_h(a[0], a[1]); var gc: float = wrld.ground_h(c[0], c[1])
 			gb_out(g, [Vector3(a[0], ga + 26.0, a[1]), Vector3(c[0], gc + 26.0, c[1]), Vector3(c[0] + ox, gc + 20.0, c[1] + oy), Vector3(a[0] + ox, ga + 20.0, a[1] + oy)], aw, null, Vector3(b["cx"], Y0 - 50.0, b["cy"]))
+			# Aba frontal do toldo
+			gb_out(g, [Vector3(a[0] + ox, ga + 17.8, a[1] + oy), Vector3(c[0] + ox, gc + 17.8, c[1] + oy), Vector3(c[0] + ox, gc + 20.0, c[1] + oy), Vector3(a[0] + ox, ga + 20.0, a[1] + oy)], GMath.cmul(aw, 0.82), null, ref)
 
 func add_tree_3d(g: Dictionary, o: Dictionary, trees_3d_on: bool) -> void:
 	if o["type"] == "tree" and trees_3d_on:
@@ -277,6 +483,7 @@ func add_tree_3d(g: Dictionary, o: Dictionary, trees_3d_on: bool) -> void:
 	for v in g2["p"]:
 		g["p"].append(Vector3(v.x, v.y + G0, v.z))
 	g["n"].append_array(g2["n"])
+	g["t"].append_array(g2["t"])
 	g["c"].append_array(g2["c"])
 	g["u"].append_array(g2["u"])
 	for idx in g2["i"]:
@@ -287,31 +494,87 @@ func add_tree_3d_flat(g: Dictionary, o: Dictionary) -> void:
 	var s: float = float(o.get("s", 10.0))
 	var h: float = GMath.hash2(int(ox), int(oy))
 	if o["type"] == "lamp":
-		gb_box(g, ox - 1.0, 0.0, oy - 1.0, ox + 1.0, 48.0, oy + 1.0, c3("#3a3f46"))
-		gb_box(g, ox - 4.0, 46.0, oy - 4.0, ox + 4.0, 49.0, oy + 4.0, c3("#fff2c0"), {"bottom": true})
+		# Poste realista: base de concreto, fuste escalonado, cruzeta de fiação, braço curvo e luminária
+		var conc_b: Color = c3("#7f8286")
+		var pole_c: Color = c3("#494e56")
+		var pole_hi: Color = c3("#5c636d")
+		var hood_c: Color = c3("#2e333a")
+		var ins_c: Color = c3("#c9c2b2")
+		gb_box(g, ox - 2.1, 0.0, oy - 2.1, ox + 2.1, 4.2, oy + 2.1, conc_b)
+		gb_box(g, ox - 1.25, 4.2, oy - 1.25, ox + 1.25, 26.0, oy + 1.25, pole_c)
+		gb_box(g, ox - 0.92, 26.0, oy - 0.92, ox + 0.92, 49.0, oy + 0.92, pole_hi)
+		# Cruzeta de distribuição elétrica + isoladores (na altura dos fios y=44)
+		gb_box(g, ox - 5.2, 43.4, oy - 0.55, ox + 5.2, 44.3, oy + 0.55, pole_c, {"bottom": true})
+		gb_box(g, ox - 4.4, 44.3, oy - 0.45, ox - 3.6, 45.2, oy + 0.45, ins_c)
+		gb_box(g, ox + 3.6, 44.3, oy - 0.45, ox + 4.4, 45.2, oy + 0.45, ins_c)
+		# Cabeçote da luminária com cobertura metálica e lente difusora
+		gb_box(g, ox - 4.8, 48.2, oy - 3.6, ox + 4.8, 50.2, oy + 3.6, hood_c, {"top": pole_hi, "bottom": true})
+		gb_box(g, ox - 3.6, 46.8, oy - 2.6, ox + 3.6, 48.2, oy + 2.6, c3("#fff4cc"), {"bottom": true})
 		return
 	if o["type"] == "tlight":
-		gb_box(g, ox - 1.1, 0.0, oy - 1.1, ox + 1.1, 54.0, oy + 1.1, c3("#2c3036"))
-		gb_box(g, ox - 3.4, 40.0, oy - 3.4, ox + 3.4, 56.0, oy + 3.4, c3("#1a1c1e"), {"bottom": true})
+		# Semáforo detalhado: base, faixa amarela refletiva, caixa com abas/visores e tampa metálica
+		var base_c: Color = c3("#52565c")
+		var pole_c: Color = c3("#2c3036")
+		var band_c: Color = c3("#e6b800")
+		var box_c: Color = c3("#181a1d")
+		var visor_c: Color = c3("#24282e")
+		gb_box(g, ox - 2.0, 0.0, oy - 2.0, ox + 2.0, 3.6, oy + 2.0, base_c)
+		gb_box(g, ox - 1.15, 3.6, oy - 1.15, ox + 1.15, 54.0, oy + 1.15, pole_c)
+		gb_box(g, ox - 1.35, 13.0, oy - 1.35, ox + 1.35, 19.0, oy + 1.35, band_c)
+		gb_box(g, ox - 3.5, 39.5, oy - 3.5, ox + 3.5, 56.5, oy + 3.5, box_c, {"top": visor_c, "bottom": true})
+		# Abas/visores de sol sobre as 3 lentes (verde=44, amarelo=48, vermelho=52)
+		for ly in [45.6, 49.6, 53.6]:
+			gb_box(g, ox - 4.9, ly, oy - 4.9, ox + 4.9, ly + 0.7, oy + 4.9, visor_c, {"bottom": true})
 		return
 	if o["type"] == "palm":
-		var H: float = s * 3.0
-		gb_box(g, ox - 1.5, 0.0, oy - 1.5, ox + 1.5, H, oy + 1.5, c3("#8a6a3c"))
-		var l1: Color = c3("#3e8f3e"); var l2: Color = c3("#2f7a35")
-		for k in range(8):
-			var a: float = float(k) / 8.0 * TAU + h * 3.0
-			var ca: float = cos(a); var sa: float = sin(a)
-			var L: float = s * 1.55; var wd: float = s * 0.28
-			var tip := Vector3(ox + ca * L, H - s * 0.55, oy + sa * L)
-			var mid := Vector3(ox + ca * L * 0.5, H + s * 0.2, oy + sa * L * 0.5)
-			var px: float = -sa * wd; var pz: float = ca * wd
-			var base := Vector3(ox, H, oy)
-			var t1: Array = [base, Vector3(mid.x + px, mid.y, mid.z + pz), tip]
-			var t2: Array = [base, tip, Vector3(mid.x - px, mid.y, mid.z - pz)]
-			var c1: Color = l1 if (k % 2 == 1) else l2
-			var c2: Color = l2 if (k % 2 == 1) else l1
-			gb_poly(g, t1, c1); gb_poly(g, [t1[2], t1[1], t1[0]], c1)
-			gb_poly(g, t2, c2); gb_poly(g, [t2[2], t2[1], t2[0]], c2)
+		# Palmeira / Babaçu maranhense realista: tronco anelado levemente curvado, cachos e 12 folhas arqueadas
+		var H: float = s * 3.1
+		var lean_a: float = h * TAU
+		var lean_x: float = cos(lean_a) * s * 0.28
+		var lean_z: float = sin(lean_a) * s * 0.28
+		var bark1: Color = c3("#7f6038")
+		var bark2: Color = c3("#664b2a")
+		var segs_t: int = 6
+		var top_x: float = ox; var top_z: float = oy
+		for st in range(segs_t):
+			var t0: float = float(st) / float(segs_t)
+			var t1: float = float(st + 1) / float(segs_t)
+			var y0_s: float = H * t0; var y1_s: float = H * t1
+			var cx_s: float = ox + lean_x * (t0 * t0)
+			var cz_s: float = oy + lean_z * (t0 * t0)
+			var rad: float = lerpf(1.85, 1.05, t0)
+			gb_box(g, cx_s - rad, y0_s, cz_s - rad, cx_s + rad, y1_s + 0.4, cz_s + rad, bark1 if (st % 2 == 0) else bark2)
+			top_x = ox + lean_x * (t1 * t1); top_z = oy + lean_z * (t1 * t1)
+		# Cachos de coco/babaçu sob a copa
+		var nut_c: Color = c3("#526b25")
+		for nk in range(3):
+			var na: float = float(nk) / 3.0 * TAU + h * 5.0
+			var nx_c: float = top_x + cos(na) * 2.1; var nz_c: float = top_z + sin(na) * 2.1
+			gb_box(g, nx_c - 1.3, H - 3.6, nz_c - 1.3, nx_c + 1.3, H - 0.8, nz_c + 1.3, nut_c, {"bottom": true})
+		# 2 camadas de folhas arqueadas (7 superiores + 5 inferiores pendentes)
+		var l1: Color = c3("#42943a"); var l2: Color = c3("#2e752f"); var l3: Color = c3("#53a440")
+		var base := Vector3(top_x, H, top_z)
+		for tier in range(2):
+			var cnt: int = 7 if tier == 0 else 5
+			var lift_m: float = s * (0.48 if tier == 0 else 0.16)
+			var drop_t: float = s * (-0.32 if tier == 0 else -0.88)
+			var flen: float = s * (1.58 if tier == 0 else 1.72)
+			for k in range(cnt):
+				var a: float = (float(k) + (0.5 if tier == 1 else 0.0)) / float(cnt) * TAU + h * 3.0
+				var ca: float = cos(a); var sa: float = sin(a)
+				var wd: float = s * 0.27
+				var px: float = -sa * wd; var pz: float = ca * wd
+				var mid := Vector3(top_x + ca * flen * 0.52, H + lift_m, top_z + sa * flen * 0.52)
+				var tip := Vector3(top_x + ca * flen, H + drop_t, top_z + sa * flen)
+				var ml := Vector3(mid.x + px, mid.y - s * 0.06, mid.z + pz)
+				var mr := Vector3(mid.x - px, mid.y - s * 0.06, mid.z - pz)
+				var c1: Color = l3 if (tier == 0 and k % 2 == 0) else (l1 if k % 2 == 1 else l2)
+				var c2: Color = l2 if (k % 2 == 0) else l1
+				# Metade proximal + metade distal (dobra realista da folha)
+				for tri in [[base, ml, mid], [base, mid, mr], [mid, ml, tip], [mid, tip, mr]]:
+					var tc: Color = c1 if (tri[1] == ml) else c2
+					gb_poly(g, tri, tc)
+					gb_poly(g, [tri[2], tri[1], tri[0]], GMath.cmul(tc, 0.85))
 		return
 	if o["type"] != "tree":
 		return
@@ -329,13 +592,17 @@ func add_tree_3d_flat(g: Dictionary, o: Dictionary) -> void:
 		gb_out(g, [a, b, top], col if (k % 2 == 1) else GMath.cmul(col, 1.12), null, ref)
 		gb_out(g, [b, a, bot], GMath.cmul(col, 0.78), null, ref)
 
-# ---------- texturas procedurais de janelas/fachadas e partículas ----------
+# ---------- texturas PBR HD (1024x1024) de janelas/fachadas (albedo + emissive + pbr + normal) ----------
 func make_win_textures() -> Dictionary:
-	var S: int = 512; var M: int = 128
+	var S: int = 1024; var M: int = 256
 	var img_a: Image = Image.create_empty(S, S, false, Image.FORMAT_RGBA8)
 	var img_b: Image = Image.create_empty(S, S, false, Image.FORMAT_RGBA8)
+	# PBR: R = roughness, G = metallic, B = AO
+	var img_pbr: Image = Image.create_empty(S, S, false, Image.FORMAT_RGBA8)
 	var mask: PackedByteArray = PackedByteArray()
 	mask.resize(S * S); mask.fill(255)
+	var hmap: PackedFloat32Array = PackedFloat32Array()
+	hmap.resize(S * S); hmap.fill(0.55)
 
 	var pl: Image = GData.tex_images.get("parede", null)
 	if pl != null:
@@ -350,9 +617,16 @@ func make_win_textures() -> Dictionary:
 				img_a.blit_rect(pl_rgba, Rect2i(0, 0, mini(pw, S - x), mini(ph, S - y)), Vector2i(x, y))
 				x += pw
 			y += ph
+		# Incorpora micro-relevo real do reboco no mapa de altura
+		var raw_pl: PackedByteArray = img_a.get_data()
+		for i in range(S * S):
+			var o: int = i * 4
+			var l_v: float = (float(raw_pl[o]) * 0.3 + float(raw_pl[o + 1]) * 0.59 + float(raw_pl[o + 2]) * 0.11) / 255.0
+			hmap[i] = 0.48 + l_v * 0.16
 	else:
 		img_a.fill(Color("#e6e1d8"))
 	img_b.fill(Color.BLACK)
+	img_pbr.fill(Color(0.89, 0.0, 0.96, 1.0)) # reboco fosco por padrão
 
 	var rng: GMath.Rng32 = GMath.make_rng(55)
 	var cell: Callable = func(row: int, col: int) -> Vector2i: return Vector2i(col * M, S - (row + 1) * M)
@@ -361,111 +635,228 @@ func make_win_textures() -> Dictionary:
 			var r_off: int = yy * S
 			for xx in range(maxi(0, x), mini(S, x + w)):
 				mask[r_off + xx] = 0
+	var set_h: Callable = func(x: int, y: int, w: int, hh: int, hv: float) -> void:
+		for yy in range(maxi(0, y), mini(S, y + hh)):
+			var r_off: int = yy * S
+			for xx in range(maxi(0, x), mini(S, x + w)):
+				hmap[r_off + xx] = hv
+	var set_pbr: Callable = func(x: int, y: int, w: int, hh: int, r_v: float, m_v: float, ao_v: float) -> void:
+		var rx: int = maxi(0, x); var ry: int = maxi(0, y)
+		var rw: int = mini(S, x + w) - rx; var rh: int = mini(S, y + hh) - ry
+		if rw > 0 and rh > 0:
+			img_pbr.fill_rect(Rect2i(rx, ry, rw, rh), Color(r_v, m_v, ao_v, 1.0))
 	var fill_r: Callable = func(img: Image, hex: String, x: int, y: int, w: int, hh: int, alpha: float = 1.0) -> void:
+		var rx: int = maxi(0, x); var ry: int = maxi(0, y)
+		var rw: int = mini(S, x + w) - rx; var rh: int = mini(S, y + hh) - ry
+		if rw <= 0 or rh <= 0: return
 		var col: Color = Color(hex)
 		if alpha >= 0.999:
-			img.fill_rect(Rect2i(x, y, w, hh), col)
+			img.fill_rect(Rect2i(rx, ry, rw, rh), col)
 		else:
 			col.a = alpha
-			for yy in range(maxi(0, y), mini(S, y + hh)):
-				for xx in range(maxi(0, x), mini(S, x + w)):
+			for yy in range(ry, ry + rh):
+				for xx in range(rx, rx + rw):
 					img.set_pixel(xx, yy, img.get_pixel(xx, yy).blend(col))
 
 	var shutters: Callable = func(x: int, y: int, w: int, hh: int, col_h: String) -> void:
-		fill_r.call(img_a, "#e9e4da", x - 5, y - 5, w + 10, hh + 10)
+		# Sombra suave da moldura na parede + moldura em relevo
+		fill_r.call(img_a, "#000000", x - 12, y + 6, w + 24, hh + 24, 0.14)
+		fill_r.call(img_a, "#ebe6dc", x - 10, y - 10, w + 20, hh + 20)
+		set_h.call(x - 10, y - 10, w + 20, hh + 20, 0.72)
+		set_pbr.call(x - 10, y - 10, w + 20, hh + 20, 0.78, 0.0, 0.94)
+		# Vão interno rebaixado com veneziana de madeira
 		fill_r.call(img_a, col_h, x, y, w, hh)
-		var i: int = y + 5
-		while i < y + hh:
-			fill_r.call(img_a, "#000000", x + 2, i, w - 4, 2, 0.25)
-			i += 7
-		fill_r.call(img_a, "#000000", x + w / 2 - 1, y, 2, hh, 0.35)
-		fill_r.call(img_a, "#d8d2c6", x - 8, y + hh + 4, w + 16, 5)
-		op.call(x - 5, y - 5, w + 10, hh + 19)
+		set_h.call(x, y, w, hh, 0.34)
+		set_pbr.call(x, y, w, hh, 0.54, 0.0, 0.86)
+		fill_r.call(img_a, "#000000", x, y, w, 8, 0.28) # sombra sob a verga
+		var i: int = y + 10
+		while i < y + hh - 4:
+			fill_r.call(img_a, "#ffffff", x + 4, i - 2, w - 8, 2, 0.10)
+			fill_r.call(img_a, "#000000", x + 4, i, w - 8, 4, 0.30)
+			set_h.call(x + 4, i, w - 8, 4, 0.24)
+			i += 14
+		# Divisória central + dobradiças metálicas
+		fill_r.call(img_a, "#000000", x + w / 2 - 2, y, 4, hh, 0.42)
+		set_h.call(x + w / 2 - 2, y, 4, hh, 0.18)
+		fill_r.call(img_a, "#32353a", x + 2, y + 18, 6, 14)
+		fill_r.call(img_a, "#32353a", x + w - 8, y + 18, 6, 14)
+		fill_r.call(img_a, "#32353a", x + 2, y + hh - 32, 6, 14)
+		fill_r.call(img_a, "#32353a", x + w - 8, y + hh - 32, 6, 14)
+		# Peitoril saliente com sombra embaixo
+		fill_r.call(img_a, "#dcd6ca", x - 16, y + hh + 8, w + 32, 10)
+		fill_r.call(img_a, "#000000", x - 14, y + hh + 18, w + 28, 6, 0.24)
+		set_h.call(x - 16, y + hh + 8, w + 32, 10, 0.84)
+		set_pbr.call(x - 16, y + hh + 8, w + 32, 10, 0.72, 0.0, 0.90)
+		op.call(x - 10, y - 10, w + 20, hh + 38)
 
 	var lit_cols: Array = ["#ffd27a", "#ffe9b0", "#ffc25a", "#bfe3ff"]
 	var glass: Callable = func(x: int, y: int, w: int, hh: int, lit: bool) -> void:
-		fill_r.call(img_a, "#e9e4da", x - 5, y - 5, w + 10, hh + 10)
-		fill_r.call(img_a, "#3d4b5c", x, y, w, hh)
-		fill_r.call(img_a, "#ffffff", x + 3, y + 3, int(w * 0.3), hh - 6, 0.18)
-		fill_r.call(img_a, "#dcd6cb", x + w / 2 - 2, y, 4, hh)
-		fill_r.call(img_a, "#dcd6cb", x, y + hh / 2 - 2, w, 4)
-		fill_r.call(img_a, "#d8d2c6", x - 8, y + hh + 4, w + 16, 5)
-		op.call(x - 5, y - 5, w + 10, hh + 19)
+		fill_r.call(img_a, "#000000", x - 12, y + 6, w + 24, hh + 24, 0.14)
+		fill_r.call(img_a, "#ebe6dc", x - 10, y - 10, w + 20, hh + 20)
+		set_h.call(x - 10, y - 10, w + 20, hh + 20, 0.72)
+		set_pbr.call(x - 10, y - 10, w + 20, hh + 20, 0.78, 0.0, 0.94)
+		# Vidro reflexivo com gradiente de profundidade interna e reflexo diagonal sutil
+		fill_r.call(img_a, "#2d3b4d", x, y, w, hh)
+		fill_r.call(img_a, "#4d6782", x, y, w, int(hh * 0.42), 0.45)
+		fill_r.call(img_a, "#ffffff", x + 8, y + 8, int(w * 0.28), hh - 16, 0.16)
+		fill_r.call(img_a, "#ffffff", x + int(w * 0.42), y + 10, int(w * 0.12), hh - 20, 0.09)
+		fill_r.call(img_a, "#000000", x, y, w, 10, 0.30)
+		set_h.call(x, y, w, hh, 0.22)
+		set_pbr.call(x, y, w, hh, 0.08, 0.16, 0.88) # vidro liso reflexivo!
+		# Esquadrias internas
+		fill_r.call(img_a, "#e0dad0", x + w / 2 - 4, y, 8, hh)
+		fill_r.call(img_a, "#e0dad0", x, y + hh / 2 - 4, w, 8)
+		set_h.call(x + w / 2 - 4, y, 8, hh, 0.56)
+		set_h.call(x, y + hh / 2 - 4, w, 8, 0.56)
+		set_pbr.call(x + w / 2 - 4, y, 8, hh, 0.52, 0.15, 0.94)
+		set_pbr.call(x, y + hh / 2 - 4, w, 8, 0.52, 0.15, 0.94)
+		# Peitoril
+		fill_r.call(img_a, "#dcd6ca", x - 16, y + hh + 8, w + 32, 10)
+		fill_r.call(img_a, "#000000", x - 14, y + hh + 18, w + 28, 6, 0.24)
+		set_h.call(x - 16, y + hh + 8, w + 32, 10, 0.84)
+		set_pbr.call(x - 16, y + hh + 8, w + 32, 10, 0.72, 0.0, 0.90)
+		op.call(x - 10, y - 10, w + 20, hh + 38)
 		if lit and rng.next() < 0.45:
-			fill_r.call(img_b, lit_cols[int(floor(rng.next() * 4.0)) % 4], x, y, w, hh)
+			var lc: String = lit_cols[int(floor(rng.next() * 4.0)) % 4]
+			fill_r.call(img_b, lc, x + 2, y + 2, w / 2 - 6, hh / 2 - 6)
+			fill_r.call(img_b, lc, x + w / 2 + 4, y + 2, w / 2 - 6, hh / 2 - 6)
+			fill_r.call(img_b, lc, x + 2, y + hh / 2 + 4, w / 2 - 6, hh / 2 - 6)
+			fill_r.call(img_b, lc, x + w / 2 + 4, y + hh / 2 + 4, w / 2 - 6, hh / 2 - 6)
 
-	# térreo
-	var p00: Vector2i = cell.call(0, 0); shutters.call(p00.x + 30, p00.y + 34, 68, 58, "#2f6b3a")
+	# térreo: janela de madeira, porta almofadada, porta de enrolar metálica, janela com grade
+	var p00: Vector2i = cell.call(0, 0)
+	shutters.call(p00.x + 60, p00.y + 68, 136, 116, "#2f6b3a")
+
 	var p01: Vector2i = cell.call(0, 1)
-	fill_r.call(img_a, "#e9e4da", p01.x + 36, p01.y + 12, 56, M - 12)
-	fill_r.call(img_a, "#6b4224", p01.x + 40, p01.y + 16, 48, M - 16)
-	fill_r.call(img_a, "#000000", p01.x + 44, p01.y + 22, 18, 40, 0.22)
-	fill_r.call(img_a, "#000000", p01.x + 66, p01.y + 22, 18, 40, 0.22)
-	fill_r.call(img_a, "#000000", p01.x + 44, p01.y + 70, 18, 46, 0.22)
-	fill_r.call(img_a, "#000000", p01.x + 66, p01.y + 70, 18, 46, 0.22)
-	fill_r.call(img_a, "#d9b45a", p01.x + 80, p01.y + 76, 4, 4)
-	op.call(p01.x + 36, p01.y + 12, 56, M - 12)
+	fill_r.call(img_a, "#000000", p01.x + 68, p01.y + 24, 120, M - 24, 0.14)
+	fill_r.call(img_a, "#ebe6dc", p01.x + 72, p01.y + 24, 112, M - 24)
+	set_h.call(p01.x + 72, p01.y + 24, 112, M - 24, 0.74)
+	set_pbr.call(p01.x + 72, p01.y + 24, 112, M - 24, 0.76, 0.0, 0.92)
+	fill_r.call(img_a, "#6b4224", p01.x + 80, p01.y + 32, 96, M - 32)
+	set_h.call(p01.x + 80, p01.y + 32, 96, M - 32, 0.36)
+	set_pbr.call(p01.x + 80, p01.y + 32, 96, M - 32, 0.50, 0.0, 0.88)
+	# Almofadas rebaixadas na porta de madeira + soleira + maçaneta de latão
+	for r_pan in [[88, 44, 36, 80], [132, 44, 36, 80], [88, 140, 36, 92], [132, 140, 36, 92]]:
+		fill_r.call(img_a, "#000000", p01.x + r_pan[0], p01.y + r_pan[1], r_pan[2], r_pan[3], 0.24)
+		fill_r.call(img_a, "#ffffff", p01.x + r_pan[0] + 4, p01.y + r_pan[1] + 4, r_pan[2] - 8, 2, 0.12)
+		set_h.call(p01.x + r_pan[0], p01.y + r_pan[1], r_pan[2], r_pan[3], 0.24)
+	fill_r.call(img_a, "#e5be5c", p01.x + 158, p01.y + 150, 10, 10)
+	set_h.call(p01.x + 158, p01.y + 150, 10, 10, 0.85)
+	set_pbr.call(p01.x + 158, p01.y + 150, 10, 10, 0.18, 0.92, 1.0)
+	fill_r.call(img_a, "#b8b2a7", p01.x + 68, p01.y + M - 10, 120, 10)
+	op.call(p01.x + 72, p01.y + 24, 112, M - 24)
 
 	var p02: Vector2i = cell.call(0, 2)
-	fill_r.call(img_a, "#d4d0c8", p02.x + 8, p02.y + 16, M - 16, M - 16)
-	fill_r.call(img_a, "#8c929a", p02.x + 12, p02.y + 20, M - 24, M - 20)
-	var ri: int = p02.y + 24
+	fill_r.call(img_a, "#d4d0c8", p02.x + 16, p02.y + 32, M - 32, M - 32)
+	set_h.call(p02.x + 16, p02.y + 32, M - 32, M - 32, 0.72)
+	set_pbr.call(p02.x + 16, p02.y + 32, M - 32, M - 32, 0.75, 0.0, 0.92)
+	fill_r.call(img_a, "#8f969e", p02.x + 24, p02.y + 40, M - 48, M - 40)
+	set_h.call(p02.x + 24, p02.y + 40, M - 48, M - 40, 0.36)
+	set_pbr.call(p02.x + 24, p02.y + 40, M - 48, M - 40, 0.36, 0.72, 0.88) # aço galvanizado metálico!
+	var ri: int = p02.y + 48
 	while ri < p02.y + M:
-		fill_r.call(img_a, "#000000", p02.x + 12, ri, M - 24, 2, 0.22)
-		ri += 6
-	fill_r.call(img_a, "#6c7279", p02.x + 12, p02.y + 20, M - 24, 6)
-	op.call(p02.x + 8, p02.y + 16, M - 16, M - 16)
+		fill_r.call(img_a, "#ffffff", p02.x + 24, ri - 3, M - 48, 2, 0.14)
+		fill_r.call(img_a, "#000000", p02.x + 24, ri, M - 48, 4, 0.26)
+		set_h.call(p02.x + 24, ri, M - 48, 4, 0.24)
+		ri += 12
+	fill_r.call(img_a, "#5d646b", p02.x + 24, p02.y + 40, M - 48, 12)
+	fill_r.call(img_a, "#4d535a", p02.x + 24, p02.y + M - 14, M - 48, 14)
+	op.call(p02.x + 16, p02.y + 32, M - 32, M - 32)
 
 	var p03: Vector2i = cell.call(0, 3)
-	glass.call(p03.x + 30, p03.y + 34, 68, 58, true)
-	var bx: int = p03.x + 34
-	while bx < p03.x + 98:
-		fill_r.call(img_a, "#2b2b2b", bx, p03.y + 34, 2, 58)
-		bx += 9
-	fill_r.call(img_a, "#2b2b2b", p03.x + 30, p03.y + 34 + 19, 68, 2)
-	fill_r.call(img_a, "#2b2b2b", p03.x + 30, p03.y + 34 + 38, 68, 2)
+	glass.call(p03.x + 60, p03.y + 68, 136, 116, true)
+	var bx: int = p03.x + 68
+	while bx < p03.x + 196:
+		fill_r.call(img_a, "#232528", bx, p03.y + 68, 4, 116)
+		set_h.call(bx, p03.y + 68, 4, 116, 0.68)
+		set_pbr.call(bx, p03.y + 68, 4, 116, 0.34, 0.78, 0.90)
+		bx += 18
+	fill_r.call(img_a, "#232528", p03.x + 60, p03.y + 68 + 38, 136, 4)
+	fill_r.call(img_a, "#232528", p03.x + 60, p03.y + 68 + 76, 136, 4)
+	set_h.call(p03.x + 60, p03.y + 68 + 38, 136, 4, 0.68)
+	set_h.call(p03.x + 60, p03.y + 68 + 76, 136, 4, 0.68)
 
-	# primeiro andar
+	# primeiro andar (sobrados e comércios)
 	var scols: Array = ["#1f4f7a", "#2f6b3a", "#7a2f2f", "#1f4f7a"]
 	for c_i in range(4):
 		var pc: Vector2i = cell.call(2, c_i)
-		if c_i % 2 == 1: glass.call(pc.x + 32, pc.y + 30, 64, 62, true)
-		else: shutters.call(pc.x + 32, pc.y + 30, 64, 62, scols[c_i])
+		if c_i % 2 == 1: glass.call(pc.x + 64, pc.y + 60, 128, 124, true)
+		else: shutters.call(pc.x + 64, pc.y + 60, 128, 124, scols[c_i])
 
-	# friso e cobogó
+	# frisos arquitetônicos e cobogó vazado
 	for c_i in range(4):
 		var pc: Vector2i = cell.call(1, c_i)
-		fill_r.call(img_a, "#000000", pc.x, pc.y + M - 10, M, 3, 0.08)
+		fill_r.call(img_a, "#ffffff", pc.x, pc.y + M - 24, M, 4, 0.14)
+		fill_r.call(img_a, "#000000", pc.x, pc.y + M - 20, M, 6, 0.12)
+		set_h.call(pc.x, pc.y + M - 24, M, 6, 0.68)
 		if c_i == 2:
 			for i in range(3):
 				for j in range(2):
-					fill_r.call(img_a, "#bdb7ac", pc.x + 44 + i * 14, pc.y + 40 + j * 14, 10, 10)
-					fill_r.call(img_a, "#55504a", pc.x + 47 + i * 14, pc.y + 43 + j * 14, 4, 4)
-			op.call(pc.x + 42, pc.y + 38, 44, 30)
+					fill_r.call(img_a, "#c2bcb0", pc.x + 88 + i * 28, pc.y + 80 + j * 28, 22, 22)
+					fill_r.call(img_a, "#3c3733", pc.x + 94 + i * 28, pc.y + 86 + j * 28, 10, 10)
+					set_h.call(pc.x + 88 + i * 28, pc.y + 80 + j * 28, 22, 22, 0.66)
+					set_h.call(pc.x + 94 + i * 28, pc.y + 86 + j * 28, 10, 10, 0.12)
+					set_pbr.call(pc.x + 94 + i * 28, pc.y + 86 + j * 28, 10, 10, 0.95, 0.0, 0.35)
+			op.call(pc.x + 84, pc.y + 76, 88, 60)
 	var p30: Vector2i = cell.call(3, 0)
-	fill_r.call(img_a, "#000000", 0, p30.y + M - 8, S, 4, 0.1)
+	fill_r.call(img_a, "#000000", 0, p30.y + M - 16, S, 8, 0.14)
+	set_h.call(0, p30.y + M - 20, S, 8, 0.68)
 
-	# sujeira de chuva na base de cada andar + gravação do canal alfa da máscara
+	# sujeira de chuva/umidade na base de cada andar + gravação da máscara no canal alfa
 	var raw: PackedByteArray = img_a.get_data()
+	var pbr_raw: PackedByteArray = img_pbr.get_data()
 	for row in range(4):
 		var y_bot: int = S - row * M
-		for dy in range(26):
-			var yy: int = y_bot - 26 + dy
+		for dy in range(52):
+			var yy: int = y_bot - 52 + dy
 			if yy < 0 or yy >= S: continue
-			var a_f: float = float(dy) / 26.0 * 0.16
+			var a_f: float = float(dy) / 52.0 * 0.20
 			var inv: float = 1.0 - a_f
 			var r_off: int = yy * S
 			for xx in range(S):
 				var o: int = (r_off + xx) * 4
-				raw[o] = int(float(raw[o]) * inv + 60.0 * a_f)
-				raw[o + 1] = int(float(raw[o + 1]) * inv + 45.0 * a_f)
-				raw[o + 2] = int(float(raw[o + 2]) * inv + 30.0 * a_f)
+				raw[o] = int(float(raw[o]) * inv + 55.0 * a_f)
+				raw[o + 1] = int(float(raw[o + 1]) * inv + 42.0 * a_f)
+				raw[o + 2] = int(float(raw[o + 2]) * inv + 28.0 * a_f)
+				pbr_raw[o + 2] = clampi(int(float(pbr_raw[o + 2]) * (1.0 - a_f * 0.7)), 60, 255)
 	for i in range(S * S):
 		raw[i * 4 + 3] = 255 if mask[i] > 127 else 128
 	img_a.set_data(S, S, false, Image.FORMAT_RGBA8, raw)
+	img_pbr.set_data(S, S, false, Image.FORMAT_RGBA8, pbr_raw)
+
+	# Gera mapa normal tangente (512x512 suave e sem ruído) a partir do mapa de altura arquitetônico
+	var NS: int = 512
+	var n_raw := PackedByteArray()
+	n_raw.resize(NS * NS * 4)
+	for y in range(NS):
+		var sy: int = y * 2
+		var ym: int = (sy - 2 + S) % S
+		var yp: int = (sy + 2) % S
+		for x in range(NS):
+			var sx: int = x * 2
+			var xm: int = (sx - 2 + S) % S
+			var xp: int = (sx + 2) % S
+			var dx: float = (hmap[sy * S + xp] - hmap[sy * S + xm]) * 3.8
+			var dy: float = (hmap[yp * S + sx] - hmap[ym * S + sx]) * 3.8
+			var nx: float = -dx; var ny: float = -dy; var nz: float = 1.0
+			var il: float = 1.0 / sqrt(nx * nx + ny * ny + nz * nz)
+			var o: int = (y * NS + x) * 4
+			n_raw[o] = clampi(int((nx * il * 0.5 + 0.5) * 255.0), 0, 255)
+			n_raw[o + 1] = clampi(int((ny * il * 0.5 + 0.5) * 255.0), 0, 255)
+			n_raw[o + 2] = clampi(int((nz * il * 0.5 + 0.5) * 255.0), 0, 255)
+			n_raw[o + 3] = 255
+	var img_n: Image = Image.create_from_data(NS, NS, false, Image.FORMAT_RGBA8, n_raw)
+
 	img_a.generate_mipmaps()
 	img_b.generate_mipmaps()
-	return {"win": ImageTexture.create_from_image(img_a), "lit": ImageTexture.create_from_image(img_b)}
+	img_pbr.generate_mipmaps()
+	img_n.generate_mipmaps()
+	return {
+		"win": ImageTexture.create_from_image(img_a),
+		"lit": ImageTexture.create_from_image(img_b),
+		"pbr": ImageTexture.create_from_image(img_pbr),
+		"nrm": ImageTexture.create_from_image(img_n),
+	}
 
 func make_rad_tex() -> ImageTexture:
 	var img: Image = Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
@@ -557,6 +948,7 @@ func m3d_geo(k: String) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = P
 	arrays[Mesh.ARRAY_NORMAL] = N
+	arrays[Mesh.ARRAY_TANGENT] = compute_tangents(P, N, UV, I)
 	arrays[Mesh.ARRAY_TEX_UV] = UV
 	arrays[Mesh.ARRAY_INDEX] = I
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -568,18 +960,60 @@ func m3d_mat(k: String, dead: bool) -> StandardMaterial3D:
 	if m3d_cache.has(key):
 		return m3d_cache[key]
 	var tk: String = "t" + k
+	var nk: String = "n" + k
+	var rk: String = "r" + k
 	var tex: ImageTexture = m3d_cache.get(tk, null)
+	var ntex: ImageTexture = m3d_cache.get(nk, null)
+	var rtex: ImageTexture = m3d_cache.get(rk, null)
 	if tex == null:
 		var img: Image = GData.decode_data_url_image(GData.M3D[k]["tex"])
 		if img != null:
 			img.generate_mipmaps()
 			tex = ImageTexture.create_from_image(img)
 			m3d_cache[tk] = tex
+			var n_str: float = 1.5 if k == "igreja" else 0.78
+			ntex = GData.make_normal_tex_from_image(img, n_str, 256, false)
+			if ntex != null:
+				m3d_cache[nk] = ntex
+			if k == "igreja":
+				rtex = GData.make_roughness_tex_from_image(img, 0.72, 0.96, true, 256)
+			elif k == "trator":
+				rtex = GData.make_roughness_tex_from_image(img, 0.38, 0.88, true, 256)
+			else:
+				# Carros/motos: áreas escuras (pneus/borrachas) mais foscas; pintura/vidros brilhantes com clearcoat
+				rtex = GData.make_roughness_tex_from_image(img, 0.20, 0.82, true, 256)
+			if rtex != null:
+				m3d_cache[rk] = rtex
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = tex
-	mat.roughness = 1.0 if dead else 0.62
-	mat.metallic = 0.0 if dead else 0.12
-	mat.albedo_color = Color("#2e2a27") if dead else Color.WHITE
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if ntex != null:
+		mat.normal_enabled = true
+		mat.normal_texture = ntex
+		mat.normal_scale = 1.05 if k == "igreja" else (0.65 if dead else 0.45)
+	if rtex != null and not dead:
+		mat.roughness_texture = rtex
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	if dead:
+		mat.roughness = 0.96
+		mat.metallic = 0.05
+		mat.albedo_color = Color("#2e2a27")
+	elif k == "igreja":
+		mat.roughness = 1.0
+		mat.metallic = 0.0
+		mat.albedo_color = Color.WHITE
+	elif k == "trator":
+		mat.roughness = 1.0
+		mat.metallic = 0.24
+		mat.albedo_color = Color.WHITE
+	else:
+		# Pintura automotiva PBR com mapa de rugosidade + verniz (clearcoat) refletindo céu e sol
+		mat.roughness = 1.0
+		mat.metallic = 0.28
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.88
+		mat.clearcoat_roughness = 0.13
+		mat.albedo_color = Color.WHITE
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m3d_cache[key] = mat
 	return mat
@@ -643,6 +1077,7 @@ func gun_mesh(name_k: String, sc: float) -> MeshInstance3D:
 	m.mesh = gun_geo(name_k, sc)
 	m.material_override = gun_mat
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	m.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	return m
 
 func rpg_mesh_geo() -> ArrayMesh:
@@ -708,27 +1143,28 @@ func car_geo(type_name: String, color: String, stripe: Variant) -> ArrayMesh:
 	return mesh
 
 func _make_wheel_mesh(r: float, w: float) -> ArrayMesh:
-	var key: String = "wh2_%.2f_%.2f" % [r, w]
+	var key: String = "wh3_%.2f_%.2f" % [r, w]
 	if geo_cache.has(key):
 		return geo_cache[key]
-	var g: Dictionary = gb_new()
-	var tire: Color = c3("#141518")
-	var sidewall: Color = c3("#1c1e23")
-	var hub: Color = c3("#2d323a")
-	var rim: Color = c3("#6c7480")
-	var center_cap: Color = c3("#23272d")
-	# Pneu principal (14 lados em torno do eixo Z) com lateral escura realista
-	gb_cyl_x(g, 0.0, 0.0, 0.0, r, w, 14, tire, sidewall)
-	# Aro metálico discreto + 5 raios finos visíveis na rotação sem parecer branco estourado
-	var rr: float = r * 0.56
-	var rw: float = w * 0.5 + 0.07
-	gb_cyl_x(g, 0.0, 0.0, 0.0, rr, w + 0.06, 12, hub, hub)
+	var g_tire: Dictionary = gb_new()
+	var g_rim: Dictionary = gb_new()
+	var tire: Color = c3("#131417")
+	var sidewall: Color = c3("#1b1d22")
+	var hub: Color = c3("#3a404a")
+	var rim: Color = c3("#adb6c2")
+	var center_cap: Color = c3("#262b33")
+	# Superfície 0: pneu de borracha fosca (16 lados suaves)
+	gb_cyl_x(g_tire, 0.0, 0.0, 0.0, r, w, 16, tire, sidewall)
+	# Superfície 1: roda de liga leve metálica escovada com 5 raios + calota central
+	var rr: float = r * 0.58
+	var rw: float = w * 0.5 + 0.08
+	gb_cyl_x(g_rim, 0.0, 0.0, 0.0, rr, w + 0.06, 14, hub, hub)
 	var sp_t: float = maxf(0.18, r * 0.085)
 	for si in range(5):
 		var a: float = float(si) / 5.0 * TAU
 		var ca: float = cos(a); var sa: float = sin(a)
 		var px: float = -sa * sp_t; var py: float = ca * sp_t
-		var ex: float = ca * rr * 0.90; var ey: float = sa * rr * 0.90
+		var ex: float = ca * rr * 0.92; var ey: float = sa * rr * 0.92
 		var q_f: Array = [
 			Vector3(px, py, rw), Vector3(ex + px, ey + py, rw),
 			Vector3(ex - px, ey - py, rw), Vector3(-px, -py, rw)
@@ -737,10 +1173,20 @@ func _make_wheel_mesh(r: float, w: float) -> ArrayMesh:
 			Vector3(-px, -py, -rw), Vector3(ex - px, ey - py, -rw),
 			Vector3(ex + px, ey + py, -rw), Vector3(px, py, -rw)
 		]
-		gb_poly(g, q_f, rim)
-		gb_poly(g, q_b, rim)
-	gb_cyl_x(g, 0.0, 0.0, 0.0, r * 0.18, w + 0.18, 8, center_cap, center_cap)
-	var mesh: ArrayMesh = gb_geo(g)
+		gb_poly(g_rim, q_f, rim)
+		gb_poly(g_rim, q_b, rim)
+	gb_cyl_x(g_rim, 0.0, 0.0, 0.0, r * 0.20, w + 0.20, 10, center_cap, center_cap)
+
+	var mesh := ArrayMesh.new()
+	for pair in [[g_tire, wheel_tire_mat], [g_rim, wheel_rim_mat]]:
+		var gd: Dictionary = pair[0]
+		var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = gd["p"]; arr[Mesh.ARRAY_NORMAL] = gd["n"]
+		arr[Mesh.ARRAY_TANGENT] = gd["t"]; arr[Mesh.ARRAY_COLOR] = gd["c"]
+		arr[Mesh.ARRAY_TEX_UV] = gd["u"]; arr[Mesh.ARRAY_INDEX] = gd["i"]
+		var surf_idx: int = mesh.get_surface_count()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(surf_idx, pair[1])
 	geo_cache[key] = mesh
 	return mesh
 
@@ -764,13 +1210,15 @@ func make_car_node(c: Dictionary) -> Dictionary:
 		mi.material_override = m3d_mat(mk, c["dead"])
 		mi.scale = Vector3.ONE * float(c["spec"]["len"])
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		inner.add_child(mi)
 		mh = float(GData.M3D[mk]["dims"][1]) * float(c["spec"]["len"])
 	else:
 		var mi := MeshInstance3D.new()
 		mi.mesh = car_geo(c["type"], "#2a2522" if c["dead"] else c["color"], null if c["dead"] else c["stripe"])
-		mi.material_override = vc_mat
+		mi.material_override = vc_mat if c["dead"] else car_vc_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		inner.add_child(mi)
 
 	var data: Dictionary = {"root": root, "piv": piv, "inner": inner, "mh": mh, "lb": null, "lbHide": false, "hl": [], "tl": [], "wheels": null}
@@ -791,8 +1239,8 @@ func make_car_node(c: Dictionary) -> Dictionary:
 		inner.add_child(holder)
 		var wm := MeshInstance3D.new()
 		wm.mesh = w_msh
-		wm.material_override = vc_mat
 		wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wm.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		holder.add_child(wm)
 		if is_front: front_pivs.append(holder)
 		spin_meshes.append(wm)
@@ -815,8 +1263,8 @@ func make_car_node(c: Dictionary) -> Dictionary:
 		var bar: Variant = MODEL_BAR.get(mk, null) if mk != null else null
 		var y: float = bar[1] * c["spec"]["len"] + 0.3 if bar != null else (mh - 0.6 if mk != null else 2.6 + (15.0 if tall else 8.0) + (1.2 if tall else 7.6))
 		var x: float = bar[0] * c["spec"]["len"] if bar != null else -c["spec"]["len"] * 0.06
-		var a := MeshInstance3D.new(); a.mesh = lb_mesh_s if bar != null else lb_mesh; a.material_override = lb_off; a.position = Vector3(x, y, -2.6); a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var b := MeshInstance3D.new(); b.mesh = lb_mesh_s if bar != null else lb_mesh; b.material_override = lb_off; b.position = Vector3(x, y, 2.6); b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var a := MeshInstance3D.new(); a.mesh = lb_mesh_s if bar != null else lb_mesh; a.material_override = lb_off; a.position = Vector3(x, y, -2.6); a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; a.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		var b := MeshInstance3D.new(); b.mesh = lb_mesh_s if bar != null else lb_mesh; b.material_override = lb_off; b.position = Vector3(x, y, 2.6); b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; b.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		inner.add_child(a); inner.add_child(b)
 		data["lb"] = [a, b]
 		if bar != null:
@@ -834,7 +1282,7 @@ func make_car_node(c: Dictionary) -> Dictionary:
 		var rz: float = (float(lp[5]) * L) if lp != null else fz
 		var add_l: Callable = func(msh: Mesh, mat: Material, x: float, y: float, z: float) -> MeshInstance3D:
 			var mi := MeshInstance3D.new(); mi.mesh = msh; mi.material_override = mat; mi.position = Vector3(x, y, z)
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.visible = false; inner.add_child(mi); return mi
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; mi.visible = false; inner.add_child(mi); return mi
 		if moto:
 			data["hl"] = [add_l.call(hl_moto_mesh, hl_mat, fx, fy, 0.0)]
 			data["tl"] = [add_l.call(tl_moto_mesh, tl_mat, rx, ry, 0.0)]
@@ -845,25 +1293,40 @@ func make_car_node(c: Dictionary) -> Dictionary:
 
 func make_heli_node() -> Dictionary:
 	var root := Node3D.new()
-	var g: Dictionary = gb_new()
-	var wh: Color = c3("#f5f7fa"); var nv: Color = c3("#1d2d5a"); var gl: Color = c3("#1b2838")
-	gb_box(g, -14.0, 0.0, -8.0, 16.0, 14.0, 8.0, wh, {"bottom": true, "top": nv})
-	gb_box(g, 10.0, 3.0, -7.0, 22.0, 12.0, 7.0, gl, {"bottom": true})
-	gb_box(g, -46.0, 6.0, -2.0, -14.0, 10.0, 2.0, nv, {"bottom": true})
-	gb_box(g, -50.0, 6.0, -1.0, -44.0, 20.0, 1.0, nv, {"bottom": true})
-	gb_box(g, -10.0, -5.0, -9.0, 12.0, -4.0, -8.0, c3("#333333"), {"bottom": true})
-	gb_box(g, -10.0, -5.0, 8.0, 12.0, -4.0, 9.0, c3("#333333"), {"bottom": true})
-	gb_box(g, -2.0, 14.0, -2.0, 2.0, 18.0, 2.0, c3("#333333"))
-	var body := MeshInstance3D.new(); body.mesh = gb_geo(g); body.material_override = vc_mat; root.add_child(body)
+	var g_body: Dictionary = gb_new()
+	var g_glass: Dictionary = gb_new()
+	var g_metal: Dictionary = gb_new()
+	var wh: Color = c3("#f5f7fa"); var nv: Color = c3("#1d2d5a"); var gl: Color = c3("#132030"); var met: Color = c3("#424852")
+	# Fuselagem pintada com verniz clearcoat + faixa policial + estabilizador traseiro
+	gb_box(g_body, -14.0, 0.0, -8.0, 16.0, 14.0, 8.0, wh, {"bottom": true, "top": nv})
+	gb_box(g_body, -14.2, 4.0, -8.2, 12.0, 6.2, 8.2, nv, {"noTop": true})
+	gb_box(g_body, -46.0, 6.0, -2.0, -14.0, 10.0, 2.0, nv, {"bottom": true})
+	gb_box(g_body, -50.0, 6.0, -1.0, -44.0, 20.0, 1.0, nv, {"bottom": true})
+	gb_box(g_body, -42.0, 7.6, -7.5, -38.0, 8.6, 7.5, wh, {"bottom": true})
+	# Cabine de vidro escuro reflexivo
+	gb_box(g_glass, 10.0, 3.0, -7.2, 22.0, 12.2, 7.2, gl, {"bottom": true})
+	gb_box(g_glass, -2.0, 6.0, -8.2, 9.0, 11.5, 8.2, gl, {"noTop": true})
+	# Esquis metálicos + suportes + mastro do rotor + rotor de cauda
+	gb_box(g_metal, -10.0, -5.0, -9.0, 14.0, -3.8, -7.8, met, {"bottom": true})
+	gb_box(g_metal, -10.0, -5.0, 7.8, 14.0, -3.8, 9.0, met, {"bottom": true})
+	gb_box(g_metal, -6.0, -4.0, -8.4, -4.8, 0.2, -7.8, met)
+	gb_box(g_metal, 7.0, -4.0, -8.4, 8.2, 0.2, -7.8, met)
+	gb_box(g_metal, -6.0, -4.0, 7.8, -4.8, 0.2, 8.4, met)
+	gb_box(g_metal, 7.0, -4.0, 7.8, 8.2, 0.2, 8.4, met)
+	gb_box(g_metal, -2.0, 14.0, -2.0, 2.0, 18.2, 2.0, met)
+	gb_box(g_metal, -48.0, 13.0, -2.2, -46.8, 14.5, 2.2, met)
+	for pair in [[g_body, car_vc_mat], [g_glass, glass_mat], [g_metal, wheel_rim_mat]]:
+		var mi := MeshInstance3D.new(); mi.mesh = gb_geo(pair[0]); mi.material_override = pair[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		root.add_child(mi)
 
 	var rotor := Node3D.new(); rotor.position = Vector3(0.0, 18.5, 0.0); root.add_child(rotor)
 	var bm := BoxMesh.new(); bm.size = Vector3(110.0, 0.8, 4.0)
-	var rmat := StandardMaterial3D.new(); rmat.albedo_color = Color("#222222"); rmat.roughness = 1.0
-	var b1 := MeshInstance3D.new(); b1.mesh = bm; b1.material_override = rmat; rotor.add_child(b1)
-	var b2 := MeshInstance3D.new(); b2.mesh = bm; b2.material_override = rmat; b2.rotation.y = PI * 0.5; rotor.add_child(b2)
+	var b1 := MeshInstance3D.new(); b1.mesh = bm; b1.material_override = pole_mat; b1.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; rotor.add_child(b1)
+	var b2 := MeshInstance3D.new(); b2.mesh = bm; b2.material_override = pole_mat; b2.rotation.y = PI * 0.5; b2.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; rotor.add_child(b2)
 
 	var lt := MeshInstance3D.new(); var lbm := BoxMesh.new(); lbm.size = Vector3(3.0, 2.0, 3.0)
-	lt.mesh = lbm; lt.material_override = lb_red; lt.position = Vector3(0.0, 15.0, 0.0); root.add_child(lt)
+	lt.mesh = lbm; lt.material_override = lb_red; lt.position = Vector3(0.0, 15.0, 0.0); lt.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; root.add_child(lt)
 	return {"root": root, "rotor": rotor, "lt": lt}
 
 func make_pickup_node(k: Dictionary) -> MeshInstance3D:
@@ -876,7 +1339,7 @@ func make_pickup_node(k: Dictionary) -> MeshInstance3D:
 	match k["type"]:
 		"shell":
 			gb_box(g, -4.0, -4.0, -4.0, 4.0, 4.0, 4.0, c, {"bottom": true})
-			gb_box(g, -2.0, -2.0, -5.0, 2.0, 2.0, 5.0, GMath.cmul(c, 1.2), {"bottom": true})
+			gb_box(g, -2.0, -2.0, -5.0, 2.0, 2.0, 5.0, GMath.cmul(c, 1.25), {"bottom": true})
 		"tape":
 			gb_box(g, -7.0, -4.5, -1.6, 7.0, 4.5, 1.6, c, {"bottom": true})
 			gb_box(g, -4.0, -1.5, -1.8, 4.0, 2.0, 1.8, c3("#fff59d"), {"bottom": true})
@@ -898,34 +1361,50 @@ func make_pickup_node(k: Dictionary) -> MeshInstance3D:
 			gb_box(g, -8.2, -2.6, -0.6, 8.2, 2.6, 0.6, c3("#ffd36b"), {"bottom": true})
 	var m := MeshInstance3D.new()
 	m.mesh = gb_geo(g)
-	m.material_override = vc_mat
+	m.material_override = pickup_gold_mat if k["type"] == "shell" else (pickup_gloss_mat if (k["type"] == "armor" or k["type"] == "health" or k["type"] == "tape") else vc_mat)
+	m.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	return m
 
 func make_vending_node() -> Node3D:
 	var root := Node3D.new()
-	var g: Dictionary = gb_new()
-	# Gabinete vermelho/laranja de máquina de lanches
-	gb_box(g, -6.5, 0.0, -5.0, 6.5, 22.0, 5.0, c3("#c92a2a"), {"top": c3("#a61e1e"), "bottom": true})
-	# Painel frontal cinza escuro (botões + moedeiro + gaveta de retirada)
-	gb_box(g, 2.2, 7.5, 4.7, 5.8, 17.5, 5.3, c3("#2b2d34"))
-	gb_box(g, -5.2, 1.5, 4.7, 5.2, 5.5, 5.3, c3("#18191d"))
-	# Vitrine iluminada com prateleiras de lanches coloridos
-	gb_box(g, -5.6, 7.2, 4.7, 1.6, 17.8, 5.25, c3("#e8f7ff"))
+	var g_cab: Dictionary = gb_new()
+	var g_glow: Dictionary = gb_new()
+	# Gabinete metálico pintado com verniz + painel de botões e gaveta
+	gb_box(g_cab, -6.5, 0.0, -5.0, 6.5, 22.0, 5.0, c3("#c92a2a"), {"top": c3("#a61e1e"), "bottom": true})
+	gb_box(g_cab, 2.2, 7.5, 4.7, 5.8, 17.5, 5.3, c3("#2b2d34"))
+	gb_box(g_cab, -5.2, 1.5, 4.7, 5.2, 5.5, 5.3, c3("#18191d"))
+	# Prateleiras e lanches dentro da vitrine iluminada
+	gb_box(g_glow, -5.6, 7.2, 4.7, 1.6, 17.8, 5.05, c3("#e8f7ff"))
 	var snack_cols: Array = ["#ff922b", "#51cf66", "#fcc419", "#339af0", "#ff6b6b", "#cc5de8"]
 	for row in range(3):
 		var ry: float = 8.4 + float(row) * 3.1
-		gb_box(g, -5.3, ry - 0.3, 4.9, 1.3, ry, 5.35, c3("#343a40"))
+		gb_box(g_cab, -5.3, ry - 0.3, 4.9, 1.3, ry, 5.35, c3("#343a40"))
 		for col_i in range(3):
 			var rx: float = -4.8 + float(col_i) * 2.0
 			var sc: Color = c3(snack_cols[(row * 3 + col_i) % snack_cols.size()])
-			gb_box(g, rx, ry + 0.1, 4.95, rx + 1.4, ry + 2.1, 5.4, sc)
-	# Topo luminoso amarelo/laranja
-	gb_box(g, -6.6, 18.4, 4.6, 6.6, 21.6, 5.4, c3("#ff922b"), {"top": c3("#ffd43b")})
+			gb_box(g_cab, rx, ry + 0.1, 4.95, rx + 1.4, ry + 2.1, 5.32, sc)
+	# Topo luminoso (letreiro iluminado à noite)
+	gb_box(g_glow, -6.6, 18.4, 4.6, 6.6, 21.6, 5.4, c3("#ff922b"), {"top": c3("#ffd43b")})
+
 	var body := MeshInstance3D.new()
-	body.mesh = gb_geo(g)
-	body.material_override = vc_mat
+	body.mesh = gb_geo(g_cab)
+	body.material_override = car_vc_mat
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(body)
+
+	var glow_m := MeshInstance3D.new()
+	glow_m.mesh = gb_geo(g_glow)
+	glow_m.material_override = vend_glow_mat
+	glow_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(glow_m)
+
+	# Vidro frontal reflexivo da vitrine
+	var glass_p := MeshInstance3D.new()
+	var gq := QuadMesh.new(); gq.size = Vector2(7.3, 10.6)
+	glass_p.mesh = gq; glass_p.material_override = vend_glass_mat
+	glass_p.position = Vector3(-2.0, 12.5, 5.42)
+	glass_p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(glass_p)
 
 	var lbl := Label3D.new()
 	lbl.text = "LANCHES\nR$ 15"

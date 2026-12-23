@@ -9,9 +9,9 @@ var mm: MultiMesh = null
 var mat: ShaderMaterial = null
 var blocks: Dictionary = {}
 var B: float = 160.0
-var R: float = 360.0
-var CELL: float = 9.0
-var MAX_COUNT: int = 4500
+var R: float = 380.0
+var CELL: float = 7.6
+var MAX_COUNT: int = 8000
 var fx: float = 1e9
 var fz: float = 1e9
 var dirty: bool = true
@@ -63,6 +63,7 @@ func init_grass(parent: Node3D) -> void:
 	mm_inst.multimesh = mm
 	mm_inst.material_override = mat
 	mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mm_inst.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	mm_inst.extra_cull_margin = 16384.0
 	parent.add_child(mm_inst)
 	on = true
@@ -137,7 +138,7 @@ func update_grass(dt: float, gfx_lv: int) -> void:
 	mat.set_shader_parameter("g_focus", Vector3(CAM["fx"], 0.0, CAM["fz"]))
 	var x: float = CAM["fx"]; var z: float = CAM["fz"]
 	var dx0: float = x - fx; var dz0: float = z - fz
-	if not dirty and dx0 * dx0 + dz0 * dz0 < 45.0 * 45.0:
+	if not dirty and dx0 * dx0 + dz0 * dz0 < 25.0 * 25.0:
 		return
 	var made: int = 0; var miss: bool = false
 	var list: Array = []
@@ -148,7 +149,7 @@ func update_grass(dt: float, gfx_lv: int) -> void:
 			var k: int = bx * 100000 + by
 			var o: Variant = blocks.get(k, null)
 			if o == null:
-				if made >= 1: miss = true; continue
+				if made >= 2: miss = true; continue
 				o = _grass_block(bx, by)
 				blocks[k] = {"d": o, "bx": bx, "by": by}
 				made += 1

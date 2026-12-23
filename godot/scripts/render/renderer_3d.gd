@@ -15,6 +15,7 @@ var camera: Camera3D = null
 var sun: DirectionalLight3D = null
 var world_env: WorldEnvironment = null
 var env: Environment = null
+var _hemi_sky_mat: ProceduralSkyMaterial = null
 var vignette_rect: ColorRect = null
 var vignette_mat: ShaderMaterial = null
 
@@ -29,9 +30,8 @@ var water_mat: ShaderMaterial = null
 var rad_tex: ImageTexture = null
 var atlas_tex: ImageTexture = null
 var gdet_tex: ImageTexture = null
-var grama_tex: ImageTexture = null
-var terra_tex: ImageTexture = null
-var asfalto_tex: ImageTexture = null
+var rock_tex: ImageTexture = null
+var rock_nrm_tex: ImageTexture = null
 
 var chunk_idx: Dictionary = {}
 var g_chunks: Dictionary = {}
@@ -55,6 +55,7 @@ var _tr3_buf_n: PackedFloat32Array = PackedFloat32Array()
 var _tr3_buf_f: PackedFloat32Array = PackedFloat32Array()
 var tr3_near: MultiMeshInstance3D = null
 var tr3_far: MultiMeshInstance3D = null
+var tr3_mat: ShaderMaterial = null
 var tr3_t: float = 9.0
 var tr3_fx: float = 1e9
 var tr3_fz: float = 1e9
@@ -83,9 +84,8 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	rad_tex = GState.mesh_builder.make_rad_tex()
 	atlas_tex = GState.mesh_builder.make_atlas_tex()
 	gdet_tex = GData.get_tex("gramaHD", true)
-	grama_tex = GData.get_tex("grama", true)
-	terra_tex = GData.get_tex("terra", true)
-	asfalto_tex = GData.get_tex("asfalto", true)
+	rock_tex = GData.get_tex("concreto", true)
+	rock_nrm_tex = GData.get_normal_tex("concreto", 2.6)
 	_ground_shader = load("res://shaders/ground.gdshader")
 
 	# Câmera
@@ -94,24 +94,68 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	add_child(camera)
 	camera.current = true
 
-	# Ambiente + Pós-processamento (ACES Filmic, Glow/Bloom, Fog, Saturação/Contraste)
+	# Ambiente + Iluminação Hemisférica (céu em cima + reflexo verde do cerrado embaixo) + Pós-processamento
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("#cfe6f3")
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_hemi_sky_mat = ProceduralSkyMaterial.new()
+	_hemi_sky_mat.sky_top_color = Color("#8ec4ff")
+	_hemi_sky_mat.sky_horizon_color = Color("#e8f4ff")
+	_hemi_sky_mat.ground_bottom_color = Color("#6b7a55")
+	_hemi_sky_mat.ground_horizon_color = Color("#8f9e78")
+	_hemi_sky_mat.sun_angle_max = 10.0
+	var hemi_sky := Sky.new()
+	hemi_sky.sky_material = _hemi_sky_mat
+	env.sky = hemi_sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 1.0
 	env.ambient_light_color = Color("#e8f4ff")
-	env.ambient_light_energy = 0.5
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.0
-	# Sem névoa branca (clima ensolarado de Mirador - MA)
-	env.fog_enabled = false
+	env.ambient_light_energy = 0.44
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.06
+	env.tonemap_white = 6.0
+	# Iluminação Global em tempo real (SDFGI calibrado para escala do mundo 10u = 1m)
+	env.sdfgi_enabled = Q["post"]
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_bounce_feedback = 0.55
+	env.sdfgi_cascades = 4
+	env.sdfgi_min_cell_size = 2.0
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+	env.sdfgi_energy = 0.85
+	env.sdfgi_normal_bias = 1.4
+	env.sdfgi_probe_bias = 1.4
+	# Neblina linear de distância + perspectiva aérea + espalhamento solar atmosférico
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 700.0
+	env.fog_depth_end = 1750.0
+	env.fog_depth_curve = 1.0
+	env.fog_density = 1.0
+	env.fog_aerial_perspective = 0.35
+	env.fog_sun_scatter = 0.35
+	env.fog_sky_affect = 0.0
+	env.fog_light_color = Color("#cfe6f3")
+	env.fog_light_energy = 1.0
+	env.ssao_enabled = Q["post"]
+	env.ssao_radius = 10.0
+	env.ssao_intensity = 1.35
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.6
+	env.ssao_horizon = 0.06
+	env.ssil_enabled = Q["post"]
+	env.ssil_radius = 18.0
+	env.ssil_intensity = 0.40
+	env.ssil_normal_rejection = 1.0
 	env.glow_enabled = Q["post"]
-	env.glow_intensity = 0.32
-	env.glow_bloom = 0.08
-	env.glow_hdr_threshold = 1.18
+	env.glow_normalized = true
+	env.glow_intensity = 0.36
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 1.08
 	env.adjustment_enabled = Q["post"]
 	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.06
+	env.adjustment_contrast = 1.07
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
@@ -126,32 +170,54 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	vignette_rect.visible = Q["post"]
 	vignette_layer.add_child(vignette_rect)
 
-	# Sol direcional
+	# Sol direcional com sombras 4-splits 4K suaves
 	sun = DirectionalLight3D.new()
 	sun.light_color = Color("#fff0d0")
-	sun.light_energy = 1.0
+	sun.light_energy = 1.32
 	sun.shadow_enabled = Q["shadows"]
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 750.0
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.2
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 1000.0
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.45
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.85
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.85
+	sun.shadow_blur = 1.35
 	add_child(sun)
 
-	# Materiais de prédios
+	# Materiais PBR de prédios, telhas e lajes (com mapas normais reais)
 	var wtex: Dictionary = GState.mesh_builder.make_win_textures()
 	bld_mat = ShaderMaterial.new()
 	bld_mat.shader = load("res://shaders/building.gdshader")
 	bld_mat.set_shader_parameter("albedo_tex", wtex["win"])
 	bld_mat.set_shader_parameter("emissive_tex", wtex["lit"])
+	bld_mat.set_shader_parameter("pbr_tex", wtex["pbr"])
+	bld_mat.set_shader_parameter("normal_tex", wtex["nrm"])
 	bld_mat.set_shader_parameter("emissive_strength", 0.0)
 
 	roof_mat = StandardMaterial3D.new()
 	roof_mat.vertex_color_use_as_albedo = true; roof_mat.vertex_color_is_srgb = false
-	roof_mat.albedo_texture = GData.get_tex("telha", true); roof_mat.roughness = 1.0
+	roof_mat.albedo_texture = GData.get_tex("telha", true); roof_mat.roughness = 1.0; roof_mat.metallic = 0.0
+	roof_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var roof_nrm: ImageTexture = GData.get_normal_tex("telha", 2.2)
+	if roof_nrm != null:
+		roof_mat.normal_enabled = true; roof_mat.normal_texture = roof_nrm; roof_mat.normal_scale = 1.15
+	var roof_rgh: ImageTexture = GData.get_roughness_tex("telha", 0.56, 0.92, true)
+	if roof_rgh != null:
+		roof_mat.roughness_texture = roof_rgh; roof_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 
 	flat_mat = StandardMaterial3D.new()
 	flat_mat.vertex_color_use_as_albedo = true; flat_mat.vertex_color_is_srgb = false
-	flat_mat.albedo_texture = GData.get_tex("laje", true); flat_mat.roughness = 1.0
+	flat_mat.albedo_texture = GData.get_tex("laje", true); flat_mat.roughness = 1.0; flat_mat.metallic = 0.0
+	flat_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var flat_nrm: ImageTexture = GData.get_normal_tex("laje", 1.8)
+	if flat_nrm != null:
+		flat_mat.normal_enabled = true; flat_mat.normal_texture = flat_nrm; flat_mat.normal_scale = 0.90
+	var flat_rgh: ImageTexture = GData.get_roughness_tex("laje", 0.66, 0.96, true)
+	if flat_rgh != null:
+		flat_mat.roughness_texture = flat_rgh; flat_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 
 	wire_mat = StandardMaterial3D.new()
 	wire_mat.albedo_color = Color("#1b1b1b"); wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -165,6 +231,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	ocean_mesh = MeshInstance3D.new(); ocean_mesh.mesh = op; ocean_mesh.material_override = ocean_mat
 	ocean_mesh.position = Vector3(GState.world.WW * 0.5, -30.0, GState.world.WH * 0.5)
 	ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ocean_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(ocean_mesh)
 
 	_prep_chunk_index()
@@ -249,17 +316,24 @@ func _terrain_mesh(cx: int, cy: int) -> ArrayMesh:
 			I.append(a); I.append(b); I.append(c)
 			I.append(b); I.append(d); I.append(c)
 	var Nor := PackedVector3Array(); Nor.resize(P.size()); Nor.fill(Vector3.UP)
+	var Tang := PackedFloat32Array(); Tang.resize(P.size() * 4)
 	for j in range(N + 1):
 		for i in range(N + 1):
 			var l_i: int = maxi(0, i - 1); var r_i: int = mini(N, i + 1)
 			var u_j: int = maxi(0, j - 1); var d_j: int = mini(N, j + 1)
 			var dx: Vector3 = P[j * (N + 1) + r_i] - P[j * (N + 1) + l_i]
 			var dz: Vector3 = P[d_j * (N + 1) + i] - P[u_j * (N + 1) + i]
-			Nor[j * (N + 1) + i] = dz.cross(dx).normalized()
+			var idx_v: int = j * (N + 1) + i
+			var nv: Vector3 = dz.cross(dx).normalized()
+			Nor[idx_v] = nv
+			var tv: Vector3 = (Vector3.RIGHT - nv * nv.x).normalized()
+			var to: int = idx_v * 4
+			Tang[to] = tv.x; Tang[to + 1] = tv.y; Tang[to + 2] = tv.z; Tang[to + 3] = -1.0
 	var mesh := ArrayMesh.new()
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = P; arrays[Mesh.ARRAY_NORMAL] = Nor
+	arrays[Mesh.ARRAY_TANGENT] = Tang
 	arrays[Mesh.ARRAY_TEX_UV] = U; arrays[Mesh.ARRAY_INDEX] = I
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
@@ -268,14 +342,17 @@ func _make_ground_mat(tex: Texture2D) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _ground_shader if _ground_shader != null else load("res://shaders/ground.gdshader")
 	m.set_shader_parameter("albedo_tex", tex)
-	if grama_tex != null: m.set_shader_parameter("tex_grama", grama_tex)
-	if terra_tex != null: m.set_shader_parameter("tex_terra", terra_tex)
-	if asfalto_tex != null: m.set_shader_parameter("tex_asfalto", asfalto_tex)
 	if gdet_tex != null:
 		m.set_shader_parameter("g_det", gdet_tex)
 		m.set_shader_parameter("g_det_on", 1.0)
 	else:
 		m.set_shader_parameter("g_det_on", 0.0)
+	if rock_tex != null and rock_nrm_tex != null:
+		m.set_shader_parameter("rock_tex", rock_tex)
+		m.set_shader_parameter("rock_nrm", rock_nrm_tex)
+		m.set_shader_parameter("rock_on", 1.0)
+	else:
+		m.set_shader_parameter("rock_on", 0.0)
 	return m
 
 func _build_chunk(cx: int, cy: int) -> void:
@@ -307,14 +384,27 @@ func _build_chunk(cx: int, cy: int) -> void:
 		var g: Dictionary = mb.gb_new()
 		var gr: Dictionary = mb.gb_new()
 		var gf: Dictionary = mb.gb_new()
+		var g_pole: Dictionary = mb.gb_new()
+		var g_palm: Dictionary = mb.gb_new()
 		for b in L["bld"]: mb.add_building_3d(g, gr, gf, b)
-		for o in L["decor"]: mb.add_tree_3d(g, o, trees_3d_on)
+		for o in L["decor"]:
+			var ot: String = str(o["type"])
+			if ot == "lamp" or ot == "tlight":
+				mb.add_tree_3d(g_pole, o, trees_3d_on)
+			elif ot == "palm":
+				mb.add_tree_3d(g_palm, o, trees_3d_on)
+			else:
+				mb.add_tree_3d(g_palm, o, trees_3d_on)
 		if not g["p"].is_empty():
 			var bm := MeshInstance3D.new(); bm.mesh = mb.gb_geo(g); bm.material_override = bld_mat; bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(bm)
 		if not gr["p"].is_empty():
 			var rm := MeshInstance3D.new(); rm.mesh = mb.gb_geo(gr); rm.material_override = roof_mat; rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(rm)
 		if not gf["p"].is_empty():
 			var fm := MeshInstance3D.new(); fm.mesh = mb.gb_geo(gf); fm.material_override = flat_mat; fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(fm)
+		if not g_pole["p"].is_empty():
+			var pm := MeshInstance3D.new(); pm.mesh = mb.gb_geo(g_pole); pm.material_override = mb.pole_mat; pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(pm)
+		if not g_palm["p"].is_empty():
+			var lm := MeshInstance3D.new(); lm.mesh = mb.gb_geo(g_palm); lm.material_override = mb.palm_mat; lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; node.add_child(lm)
 		# fios de postes
 		var W := PackedVector3Array()
 		var wrld: Variant = GState.world
@@ -334,7 +424,7 @@ func _build_chunk(cx: int, cy: int) -> void:
 			var wm := ArrayMesh.new()
 			var arr: Array = []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = W
 			wm.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
-			var wmi := MeshInstance3D.new(); wmi.mesh = wm; wmi.material_override = wire_mat; wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; node.add_child(wmi)
+			var wmi := MeshInstance3D.new(); wmi.mesh = wm; wmi.material_override = wire_mat; wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; node.add_child(wmi)
 
 	g_chunks[key] = {"node": node, "gmat": gmat, "cx": cx, "cy": cy, "lod": init_lod}
 
@@ -393,7 +483,7 @@ func ground_pump() -> void:
 	var CHP: float = GMath.CHP
 	var px: float = CAM["fx"] / CHP - 0.5 + cos(CAM["yaw"]) * 0.6
 	var py: float = CAM["fz"] / CHP - 0.5 + sin(CAM["yaw"]) * 0.6
-	var hi_res: float = GMath.CRES if OS.has_feature("mobile") else 1.0
+	var hi_res: float = GMath.CRES if OS.has_feature("mobile") else 1.6
 	var best: Variant = null; var bs: float = 1e9; var bl: int = 0
 	for k in g_chunks.keys():
 		var ch: Dictionary = g_chunks[k]
@@ -443,6 +533,7 @@ func _build_water() -> void:
 	water_mat.shader = load("res://shaders/water.gdshader")
 	water_mesh = MeshInstance3D.new(); water_mesh.mesh = mesh; water_mesh.material_override = water_mat
 	water_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	water_mesh.extra_cull_margin = 16384.0
 	add_child(water_mesh)
 
@@ -551,9 +642,21 @@ func _build_bridge_meshes() -> void:
 	img_a.generate_mipmaps()
 	var atex: ImageTexture = ImageTexture.create_from_image(img_a)
 
-	var mc := StandardMaterial3D.new(); mc.vertex_color_use_as_albedo = true; mc.vertex_color_is_srgb = false; mc.albedo_texture = GData.get_tex("concreto", true); mc.roughness = 1.0
-	var ma := StandardMaterial3D.new(); ma.vertex_color_use_as_albedo = true; ma.vertex_color_is_srgb = false; ma.albedo_texture = atex; ma.cull_mode = BaseMaterial3D.CULL_DISABLED; ma.roughness = 1.0
-	var ms := StandardMaterial3D.new(); ms.vertex_color_use_as_albedo = true; ms.vertex_color_is_srgb = false; ms.albedo_texture = GData.get_tex("calcada", true); ms.roughness = 1.0
+	var mc := StandardMaterial3D.new(); mc.vertex_color_use_as_albedo = true; mc.vertex_color_is_srgb = false; mc.albedo_texture = GData.get_tex("concreto", true); mc.roughness = 1.0; mc.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var mc_n: ImageTexture = GData.get_normal_tex("concreto", 1.8)
+	if mc_n != null: mc.normal_enabled = true; mc.normal_texture = mc_n; mc.normal_scale = 0.9
+	var mc_r: ImageTexture = GData.get_roughness_tex("concreto", 0.68, 0.96, true)
+	if mc_r != null: mc.roughness_texture = mc_r; mc.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	var ma := StandardMaterial3D.new(); ma.vertex_color_use_as_albedo = true; ma.vertex_color_is_srgb = false; ma.albedo_texture = atex; ma.cull_mode = BaseMaterial3D.CULL_DISABLED; ma.roughness = 1.0; ma.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var ma_n: ImageTexture = GData.get_normal_tex("asfalto", 1.6)
+	if ma_n != null: ma.normal_enabled = true; ma.normal_texture = ma_n; ma.normal_scale = 0.75
+	var ma_r: ImageTexture = GData.get_roughness_tex("asfalto", 0.56, 0.86, true)
+	if ma_r != null: ma.roughness_texture = ma_r; ma.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	var ms := StandardMaterial3D.new(); ms.vertex_color_use_as_albedo = true; ms.vertex_color_is_srgb = false; ms.albedo_texture = GData.get_tex("calcada", true); ms.roughness = 1.0; ms.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var ms_n: ImageTexture = GData.get_normal_tex("calcada", 2.0)
+	if ms_n != null: ms.normal_enabled = true; ms.normal_texture = ms_n; ms.normal_scale = 0.95
+	var ms_r: ImageTexture = GData.get_roughness_tex("calcada", 0.64, 0.94, true)
+	if ms_r != null: ms.roughness_texture = ms_r; ms.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	for pair in [[gc, mc, true], [ga, ma, false], [gs, ms, true], [gm, mb.vc_mat, true]]:
 		if pair[0]["p"].is_empty(): continue
 		var mi := MeshInstance3D.new(); mi.mesh = mb.gb_geo(pair[0]); mi.material_override = pair[1]
@@ -611,25 +714,33 @@ func _build_signs() -> void:
 		var gx: float = b["cx"] + fx * (best["t"] + 1.2); var gy: float = b["cy"] + fy * (best["t"] + 1.2)
 		sign_root.position = Vector3(gx, wrld.ground_h(gx, gy) + minf(b["h"] - 8.0, 30.0), gy)
 		sign_root.rotation.y = atan2(fx, fy)
-		var qm := QuadMesh.new(); qm.size = Vector2(w, h)
-		var qmat := StandardMaterial3D.new(); qmat.albedo_color = Color(cl[0]); qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		# Placa comercial 3D com moldura metálica chanfrada e painel luminoso PBR
+		var frame_m := BoxMesh.new(); frame_m.size = Vector3(w + 2.4, h + 2.4, 2.2)
+		var fmat := StandardMaterial3D.new(); fmat.albedo_color = Color("#24282e"); fmat.roughness = 0.38; fmat.metallic = 0.65
+		var frame_mi := MeshInstance3D.new(); frame_mi.mesh = frame_m; frame_mi.material_override = fmat; frame_mi.position = Vector3(0, 0, -0.8); sign_root.add_child(frame_mi)
+		var qm := BoxMesh.new(); qm.size = Vector3(w, h, 1.0)
+		var qmat := StandardMaterial3D.new(); qmat.albedo_color = Color(cl[0]); qmat.roughness = 0.34; qmat.metallic = 0.14; qmat.clearcoat_enabled = true; qmat.clearcoat = 0.5
+		qmat.emission_enabled = true; qmat.emission = Color(cl[0]); qmat.emission_energy_multiplier = 0.25
 		var bg := MeshInstance3D.new(); bg.mesh = qm; bg.material_override = qmat; sign_root.add_child(bg)
 		var lbl := Label3D.new(); lbl.text = P["label"]; lbl.modulate = Color(cl[1])
-		lbl.font_size = 48; lbl.pixel_size = h / 64.0; lbl.position = Vector3(0, 0, 0.2); lbl.shaded = false
+		lbl.font_size = 48; lbl.pixel_size = h / 64.0; lbl.position = Vector3(0, 0, 0.7); lbl.shaded = false; lbl.outline_size = 6; lbl.outline_modulate = Color(0, 0, 0, 0.55)
 		sign_root.add_child(lbl)
 		add_child(sign_root)
 
 # ---------- semáforos e luzes noturnas ----------
 func _build_lights_3d() -> void:
 	var sph := SphereMesh.new(); sph.radius = 4.0; sph.height = 8.0; sph.radial_segments = 12; sph.rings = 8
-	for pair in [["red", "#8c0200"], ["yellow", "#9a5200"], ["green", "#027a1c"], ["off", "#151515"]]:
-		var m := StandardMaterial3D.new(); m.albedo_color = Color(pair[1]); m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for pair in [["red", "#d91616", 2.6], ["yellow", "#f0a010", 2.4], ["green", "#10c844", 2.4], ["off", "#151515", 0.0]]:
+		var m := StandardMaterial3D.new(); m.albedo_color = Color(pair[1]); m.roughness = 0.2
+		if float(pair[2]) > 0.0:
+			m.emission_enabled = true; m.emission = Color(pair[1]); m.emission_energy_multiplier = float(pair[2])
 		tl_mats[pair[0]] = m
 	var wrld: Variant = GState.world
 	for o in wrld.RG["tlights"]:
 		var mi := MeshInstance3D.new(); mi.mesh = sph; mi.material_override = tl_mats["red"]
 		mi.position = Vector3(o["x"], wrld.ground_h(o["x"], o["y"]) + 50.0, o["y"])
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		add_child(mi); o["mesh"] = mi
 
 func _sync_lights() -> void:
@@ -678,23 +789,24 @@ func car_hl_on(c: Dictionary, n_k: float) -> bool:
 	return n_k > 0.18
 
 func _init_night_lights() -> void:
-	for i in range(3):
-		var p := OmniLight3D.new(); p.light_color = Color("#ffd4a0"); p.omni_range = 180.0; p.omni_attenuation = 2.0
+	for i in range(6):
+		var p := OmniLight3D.new(); p.light_color = Color("#ffcf8c"); p.omni_range = 220.0; p.omni_attenuation = 1.75
 		p.shadow_enabled = false; p.visible = false; add_child(p); lamp_pl.append(p)
-	hl_spot = SpotLight3D.new(); hl_spot.light_color = Color("#fff3cf"); hl_spot.spot_range = 240.0
-	hl_spot.spot_angle = 26.0; hl_spot.spot_attenuation = 1.6; hl_spot.shadow_enabled = false; hl_spot.visible = false
+	hl_spot = SpotLight3D.new(); hl_spot.light_color = Color("#fff3cf"); hl_spot.spot_range = 260.0
+	hl_spot.spot_angle = 27.0; hl_spot.spot_attenuation = 1.5; hl_spot.shadow_enabled = false; hl_spot.visible = false
 	add_child(hl_spot)
 	if lamps.is_empty(): return
-	var sph := SphereMesh.new(); sph.radius = 3.2; sph.height = 6.4; sph.radial_segments = 8; sph.rings = 6
-	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(1.0, 0.894, 0.659, 0.92); mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.disable_fog = true
+	var sph := SphereMesh.new(); sph.radius = 3.0; sph.height = 6.0; sph.radial_segments = 10; sph.rings = 8
+	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(1.0, 0.92, 0.72, 0.94); mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true; mat.emission = Color("#ffe09e"); mat.emission_energy_multiplier = 3.2
+	mat.disable_fog = true; mat.roughness = 0.1
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = sph; mm.instance_count = lamps.size()
 	var wrld: Variant = GState.world
 	for i in range(lamps.size()):
 		var l: Dictionary = lamps[i]
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 47.5, l["y"])))
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 47.4, l["y"])))
 	lamp_glow_mm = MultiMeshInstance3D.new(); lamp_glow_mm.multimesh = mm; lamp_glow_mm.material_override = mat
-	lamp_glow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; lamp_glow_mm.visible = false
+	lamp_glow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; lamp_glow_mm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; lamp_glow_mm.visible = false
 	add_child(lamp_glow_mm)
 
 func _sync_night_lights() -> void:
@@ -704,20 +816,23 @@ func _sync_night_lights() -> void:
 	if n < 0.08:
 		for p in lamp_pl: p.visible = false
 	else:
-		var best: Array = [-1, -1, -1]; var bd: Array = [1e15, 1e15, 1e15]
+		var cnt: int = lamp_pl.size()
+		var best: Array = []; var bd: Array = []
+		best.resize(cnt); best.fill(-1)
+		bd.resize(cnt); bd.fill(1e15)
 		for i in range(lamps.size()):
 			var l: Dictionary = lamps[i]; var d: float = GMath.dist2(l["x"], l["y"], fx, fz)
-			if d > 560.0 * 560.0: continue
-			if d < bd[2]:
-				var k: int = 2
+			if d > 680.0 * 680.0: continue
+			if d < bd[cnt - 1]:
+				var k: int = cnt - 1
 				while k > 0 and d < bd[k - 1]:
 					bd[k] = bd[k - 1]; best[k] = best[k - 1]; k -= 1
 				bd[k] = d; best[k] = i
-		for i in range(3):
+		for i in range(cnt):
 			var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
 			if j < 0: p.visible = false; continue
-			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.35 + 0.25 * n) * 5.0
-			p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 46.0, l["y"])
+			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.45 + 0.35 * n) * 5.8
+			p.position = Vector3(l["x"], wrld.ground_h(l["x"], l["y"]) + 45.5, l["y"])
 	# Farol dianteiro do protagonista posicionado À FRENTE do para-choque (não dentro do carro)
 	var c: Variant = GState.G["player"]["car"]
 	if c != null and car_hl_on(c, n):
@@ -771,33 +886,35 @@ func _init_trees_3d() -> void:
 		I.append(base); I.append(base + 2); I.append(base + 1)
 		I.append(base); I.append(base + 3); I.append(base + 2)
 	var mesh := ArrayMesh.new(); var arr: Array = []; arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_TEX_UV] = U; arr[Mesh.ARRAY_NORMAL] = N; arr[Mesh.ARRAY_INDEX] = I
+	arr[Mesh.ARRAY_VERTEX] = P; arr[Mesh.ARRAY_TEX_UV] = U; arr[Mesh.ARRAY_NORMAL] = N
+	arr[Mesh.ARRAY_TANGENT] = GState.mesh_builder.compute_tangents(P, N, U, I)
+	arr[Mesh.ARRAY_INDEX] = I
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mat := ShaderMaterial.new(); mat.shader = load("res://shaders/tree.gdshader"); mat.set_shader_parameter("albedo_tex", tex)
+	tr3_mat = ShaderMaterial.new(); tr3_mat.shader = load("res://shaders/tree.gdshader"); tr3_mat.set_shader_parameter("albedo_tex", tex)
 
 	var mm_n := MultiMesh.new(); mm_n.transform_format = MultiMesh.TRANSFORM_3D; mm_n.mesh = mesh; mm_n.instance_count = 400; mm_n.visible_instance_count = 0
 	_tr3_buf_n.resize(400 * 12)
-	tr3_near = MultiMeshInstance3D.new(); tr3_near.multimesh = mm_n; tr3_near.material_override = mat
-	tr3_near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; tr3_near.extra_cull_margin = 16384.0; add_child(tr3_near)
+	tr3_near = MultiMeshInstance3D.new(); tr3_near.multimesh = mm_n; tr3_near.material_override = tr3_mat
+	tr3_near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON; tr3_near.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; tr3_near.extra_cull_margin = 16384.0; add_child(tr3_near)
 
-	var mm_f := MultiMesh.new(); mm_f.transform_format = MultiMesh.TRANSFORM_3D; mm_f.mesh = mesh; mm_f.instance_count = 5000; mm_f.visible_instance_count = 0
-	_tr3_buf_f.resize(5000 * 12)
-	tr3_far = MultiMeshInstance3D.new(); tr3_far.multimesh = mm_f; tr3_far.material_override = mat
-	tr3_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tr3_far.extra_cull_margin = 16384.0; add_child(tr3_far)
+	var mm_f := MultiMesh.new(); mm_f.transform_format = MultiMesh.TRANSFORM_3D; mm_f.mesh = mesh; mm_f.instance_count = 7000; mm_f.visible_instance_count = 0
+	_tr3_buf_f.resize(7000 * 12)
+	tr3_far = MultiMeshInstance3D.new(); tr3_far.multimesh = mm_f; tr3_far.material_override = tr3_mat
+	tr3_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tr3_far.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; tr3_far.extra_cull_margin = 16384.0; add_child(tr3_far)
 
 func _update_trees_3d(dt: float) -> void:
 	if not trees_3d_on: return
 	tr3_t += dt
 	var fx: float = CAM["fx"]; var fz: float = CAM["fz"]
 	var md2: float = (fx - tr3_fx) * (fx - tr3_fx) + (fz - tr3_fz) * (fz - tr3_fz)
-	if md2 < 22.0 * 22.0:
+	if md2 < 20.0 * 20.0:
 		return
-	if tr3_t < 0.8 and md2 < 75.0 * 75.0:
+	if tr3_t < 0.4 and md2 < 40.0 * 40.0:
 		return
 	tr3_t = 0.0; tr3_fx = fx; tr3_fz = fz
-	var R0: float = 420.0 * 420.0; var R1: float = 1650.0 * 1650.0
-	var gx0: int = int(floor((fx - 1650.0) / 600.0)); var gx1: int = int(floor((fx + 1650.0) / 600.0))
-	var gz0: int = int(floor((fz - 1650.0) / 600.0)); var gz1: int = int(floor((fz + 1650.0) / 600.0))
+	var R0: float = 420.0 * 420.0; var R1: float = 1750.0 * 1750.0
+	var gx0: int = int(floor((fx - 1750.0) / 600.0)); var gx1: int = int(floor((fx + 1750.0) / 600.0))
+	var gz0: int = int(floor((fz - 1750.0) / 600.0)); var gz1: int = int(floor((fz + 1750.0) / 600.0))
 	var nn: int = 0; var nf: int = 0
 	var dn: int = 0; var df: int = 0
 	for gz in range(gz0, gz1 + 1):
@@ -813,7 +930,7 @@ func _update_trees_3d(dt: float) -> void:
 				if d < R0 and nn < 400:
 					for k in range(12): _tr3_buf_n[dn + k] = arr[i + k]
 					dn += 12; nn += 1
-				elif d < R1 and nf < 5000:
+				elif d < R1 and nf < 7000:
 					for k in range(12): _tr3_buf_f[df + k] = arr[i + k]
 					df += 12; nf += 1
 				i += 12
@@ -827,9 +944,9 @@ func _init_markers() -> void:
 	var ring_m := TorusMesh.new(); ring_m.inner_radius = 0.82; ring_m.outer_radius = 1.0; ring_m.rings = 32; ring_m.ring_segments = 6
 	for _k in range(16):
 		var cmat := StandardMaterial3D.new(); cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; cmat.cull_mode = BaseMaterial3D.CULL_DISABLED; cmat.no_depth_test = false; cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; cmat.disable_fog = true
-		var cyl := MeshInstance3D.new(); cyl.mesh = cyl_m; cyl.material_override = cmat; cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; cyl.visible = false; add_child(cyl)
+		var cyl := MeshInstance3D.new(); cyl.mesh = cyl_m; cyl.material_override = cmat; cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; cyl.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; cyl.visible = false; add_child(cyl)
 		var rmat := StandardMaterial3D.new(); rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		var ring := MeshInstance3D.new(); ring.mesh = ring_m; ring.material_override = rmat; ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ring.visible = false; add_child(ring)
+		var ring := MeshInstance3D.new(); ring.mesh = ring_m; ring.material_override = rmat; ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ring.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; ring.visible = false; add_child(ring)
 		var lbl := Label3D.new(); lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED; lbl.no_depth_test = true; lbl.shaded = false; lbl.font_size = 64; lbl.outline_size = 18; lbl.outline_modulate = Color.BLACK; lbl.visible = false; add_child(lbl)
 		markers.append({"cyl": cyl, "cmat": cmat, "ring": ring, "rmat": rmat, "lbl": lbl})
 
@@ -839,28 +956,28 @@ func _init_overlays() -> void:
 	ov_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; ov_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	ov_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_ov_mesh = ArrayMesh.new()
-	ov_mesh_inst = MeshInstance3D.new(); ov_mesh_inst.mesh = _ov_mesh; ov_mesh_inst.material_override = ov_mat; ov_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ov_mesh_inst.extra_cull_margin = 16384.0; ov_mesh_inst.visible = false; add_child(ov_mesh_inst)
+	ov_mesh_inst = MeshInstance3D.new(); ov_mesh_inst.mesh = _ov_mesh; ov_mesh_inst.material_override = ov_mat; ov_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; ov_mesh_inst.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; ov_mesh_inst.extra_cull_margin = 16384.0; ov_mesh_inst.visible = false; add_child(ov_mesh_inst)
 
 	var l_mat := StandardMaterial3D.new()
 	l_mat.albedo_texture = atlas_tex; l_mat.vertex_color_use_as_albedo = true; l_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	l_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; l_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	l_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; l_mat.disable_fog = true; l_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_light_mesh = ArrayMesh.new()
-	light_mesh_inst = MeshInstance3D.new(); light_mesh_inst.mesh = _light_mesh; light_mesh_inst.material_override = l_mat; light_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; light_mesh_inst.extra_cull_margin = 16384.0; light_mesh_inst.visible = false; add_child(light_mesh_inst)
+	light_mesh_inst = MeshInstance3D.new(); light_mesh_inst.mesh = _light_mesh; light_mesh_inst.material_override = l_mat; light_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; light_mesh_inst.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; light_mesh_inst.extra_cull_margin = 16384.0; light_mesh_inst.visible = false; add_child(light_mesh_inst)
 
 func _init_bullets_and_particles() -> void:
 	bullet_imm = ImmediateMesh.new()
 	var bmat := StandardMaterial3D.new(); bmat.albedo_color = Color(1.0, 0.914, 0.627, 0.9); bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bullet_inst = MeshInstance3D.new(); bullet_inst.mesh = bullet_imm; bullet_inst.material_override = bmat; bullet_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; bullet_inst.extra_cull_margin = 16384.0; add_child(bullet_inst)
+	bullet_inst = MeshInstance3D.new(); bullet_inst.mesh = bullet_imm; bullet_inst.material_override = bmat; bullet_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; bullet_inst.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; bullet_inst.extra_cull_margin = 16384.0; add_child(bullet_inst)
 
 	var qm := QuadMesh.new(); qm.size = Vector2(1.0, 1.0)
 	var ma := ShaderMaterial.new(); ma.shader = load("res://shaders/particle_add.gdshader"); ma.set_shader_parameter("rad_tex", rad_tex)
 	var mm_a := MultiMesh.new(); mm_a.transform_format = MultiMesh.TRANSFORM_3D; mm_a.use_colors = true; mm_a.use_custom_data = true; mm_a.mesh = qm; mm_a.instance_count = 700; mm_a.visible_instance_count = 0
-	pts_add = MultiMeshInstance3D.new(); pts_add.multimesh = mm_a; pts_add.material_override = ma; pts_add.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_add.extra_cull_margin = 16384.0; add_child(pts_add)
+	pts_add = MultiMeshInstance3D.new(); pts_add.multimesh = mm_a; pts_add.material_override = ma; pts_add.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_add.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; pts_add.extra_cull_margin = 16384.0; add_child(pts_add)
 
 	var mn := ShaderMaterial.new(); mn.shader = load("res://shaders/particle_alpha.gdshader"); mn.set_shader_parameter("rad_tex", rad_tex)
 	var mm_n := MultiMesh.new(); mm_n.transform_format = MultiMesh.TRANSFORM_3D; mm_n.use_colors = true; mm_n.use_custom_data = true; mm_n.mesh = qm; mm_n.instance_count = 700; mm_n.visible_instance_count = 0
-	pts_norm = MultiMeshInstance3D.new(); pts_norm.multimesh = mm_n; pts_norm.material_override = mn; pts_norm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_norm.extra_cull_margin = 16384.0; add_child(pts_norm)
+	pts_norm = MultiMeshInstance3D.new(); pts_norm.multimesh = mm_n; pts_norm.material_override = mn; pts_norm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pts_norm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; pts_norm.extra_cull_margin = 16384.0; add_child(pts_norm)
 
 # ---------- câmera, projeção e ambiente ----------
 func in_view(x: float, y: float, m: float = 0.0) -> bool:
@@ -1112,23 +1229,37 @@ func update_env(dt: float) -> void:
 	GState.sky.update_sky(h, n)
 	var g: float = GState.sky.gold
 	var hor: Color = GState.sky.fog_b.lerp(GState.sky.fog_a, 0.6).linear_to_srgb()
+	var fog_n: float = lerpf(700.0, 620.0, n)
+	var fog_f: float = lerpf(1750.0, 1680.0, n)
 	if water_mat != null:
 		water_mat.set_shader_parameter("u_sky", Vector3(hor.r, hor.g, hor.b))
 		water_mat.set_shader_parameter("u_fog_c", Vector3(hor.r, hor.g, hor.b))
+		water_mat.set_shader_parameter("u_fog_n", fog_n)
+		water_mat.set_shader_parameter("u_fog_f", fog_f)
 		water_mat.set_shader_parameter("u_night", n)
 		water_mat.set_shader_parameter("u_sun_d", GState.sky.sun_dir)
 		var sc_mul: float = (1.0 - n) * clampf(GState.sky.sun_dir.y * 12.0 + 0.6, 0.0, 1.0)
 		water_mat.set_shader_parameter("u_sun_c", Vector3(1.0, lerpf(0.93, 0.62, g), lerpf(0.78, 0.3, g)) * sc_mul)
 
-	env.ambient_light_energy = lerpf(lerpf(0.5, 0.62, g), 0.3, n)
-	env.ambient_light_color = Color(lerpf(lerpf(0.92, 1.0, g), 0.55, n), lerpf(lerpf(0.96, 0.8, g), 0.62, n), lerpf(1.0, 0.84, g * (1.0 - n)))
-	sun.light_energy = lerpf(lerpf(1.0, 1.45, g), 0.03, n * (1.0 - g * 0.4))
-	sun.light_color = Color(1.0, lerpf(0.94, 0.66, g), lerpf(0.82, 0.38, g))
+	var amb_col := Color(lerpf(lerpf(0.92, 1.0, g), 0.55, n), lerpf(lerpf(0.96, 0.8, g), 0.62, n), lerpf(1.0, 0.84, g * (1.0 - n)))
+	env.ambient_light_energy = lerpf(lerpf(0.46, 0.58, g), 0.26, n)
+	env.ambient_light_color = amb_col
+	if _hemi_sky_mat != null:
+		_hemi_sky_mat.sky_top_color = amb_col
+		_hemi_sky_mat.sky_horizon_color = hor
+		var g_bot := Color(0.42, 0.48, 0.33).lerp(Color(0.08, 0.10, 0.11), n * 0.78)
+		_hemi_sky_mat.ground_bottom_color = g_bot
+		_hemi_sky_mat.ground_horizon_color = g_bot.lerp(hor, 0.45)
+	env.fog_depth_begin = fog_n
+	env.fog_depth_end = fog_f
+	env.sdfgi_energy = lerpf(0.85, 0.55, n)
+	sun.light_energy = lerpf(lerpf(1.32, 1.72, g), 0.04, n * (1.0 - g * 0.4))
+	sun.light_color = Color(1.0, lerpf(0.94, 0.64, g), lerpf(0.82, 0.36, g))
 	if Q["shadows"]: sun.shadow_enabled = n < 0.85
 	ocean_mat.albedo_color = Color(lerpf(0.54, 0.12, n), lerpf(0.6, 0.14, n), lerpf(0.29, 0.1, n))
-	bld_mat.set_shader_parameter("emissive_strength", n * 0.72)
-	env.glow_intensity = lerpf(0.32, 0.65, n)
-	env.glow_hdr_threshold = lerpf(1.18, 0.68, n)
+	bld_mat.set_shader_parameter("emissive_strength", n * 0.85)
+	env.glow_intensity = lerpf(0.36, 0.72, n)
+	env.glow_hdr_threshold = lerpf(1.08, 0.62, n)
 	vignette_mat.set_shader_parameter("darkness", lerpf(0.3, 0.22, n))
 	vignette_mat.set_shader_parameter("offset", lerpf(0.4, 0.36, n))
 
@@ -1515,6 +1646,8 @@ func render_3d(dt: float) -> void:
 	if water_mat != null:
 		water_mat.set_shader_parameter("u_time", GState.G["clock"])
 		water_mat.set_shader_parameter("u_cam_pos", camera.position)
+	if tr3_mat != null:
+		tr3_mat.set_shader_parameter("u_time", GState.G["clock"])
 	GState.sky.mat.set_shader_parameter("u_time", GState.G["clock"])
 	env.fog_light_color = GState.sky.sky_fog_color(CAM["yaw"])
 	_update_trees_3d(dt)
@@ -1534,6 +1667,9 @@ func apply_gfx_level(l: int) -> void:
 	Q["post"] = l >= 2; Q["shadows"] = l >= 1
 	if sun != null: sun.shadow_enabled = Q["shadows"]
 	if env != null:
+		env.sdfgi_enabled = Q["post"]
+		env.ssao_enabled = Q["post"]
+		env.ssil_enabled = Q["post"]
 		env.glow_enabled = Q["post"]
 		env.adjustment_enabled = Q["post"]
 	if vignette_rect != null: vignette_rect.visible = Q["post"]
