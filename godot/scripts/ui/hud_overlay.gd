@@ -222,8 +222,12 @@ func _draw() -> void:
 		if not s["ok"]: continue
 		_hud_text(str(p["name"]), s["x"], s["y"], 12, Color("#ff6b6b") if p["boss"] else Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
 
+	# Mira manual (ADS / sobre-o-ombro / luneta com zoom)
+	if pl["car"] == null and pl["weapon"] != "fists" and pl["alive"] and G["deadT"] <= 0.0:
+		_draw_weapon_aim(VW, VH, pl)
+
 	# Mira automática
-	if G["aimT"] > 0.0 and G["aimAt"] != null:
+	if G["aimT"] > 0.0 and G["aimAt"] != null and not bool(pl.get("aiming", false)):
 		var e: Dictionary = G["aimAt"]
 		var s: Dictionary = GState.renderer.proj(e["x"], 10.0 if e["kind"] == "car" else 13.0, e["y"])
 		if s["ok"]:
@@ -361,3 +365,111 @@ func _draw_minimap(cx: float, cy: float, R: float) -> void:
 	var nx: float = cx + cos(th - PI * 0.5) * (R - 9.0)
 	var ny: float = cy + sin(th - PI * 0.5) * (R - 9.0)
 	_hud_text("N", nx, ny, 10, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+func _draw_weapon_aim(VW: float, VH: float, pl: Dictionary) -> void:
+	var cx: float = VW * 0.5
+	var cy: float = VH * 0.5
+	var aiming: bool = bool(pl.get("aiming", false))
+	var w_key: String = str(pl["weapon"])
+	var w: Dictionary = GState.WEAPONS.get(w_key, {})
+	var scope: String = str(w.get("scope", ""))
+	var tgt: Variant = pl.get("aimTarget", null)
+	var on_tgt: bool = tgt != null
+	var recoil: float = float(pl.get("recoil", 0.0))
+
+	if not aiming:
+		# Retícula discreta de prontidão quando está com arma de fogo na mão
+		var c_idle := Color(1.0, 1.0, 1.0, 0.45)
+		draw_circle(Vector2(cx, cy), 2.0, c_idle)
+		draw_arc(Vector2(cx, cy), 7.5 + recoil * 5.0, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.25), 1.2, true)
+		return
+
+	var col: Color = Color("#ff4757") if on_tgt else Color("#f1f5f9")
+	var z_lbl: String = GState.player_ctrl.weapon_zoom_label(pl)
+	var dist_txt: String = (" · Alvo %dm" % int(round(float(tgt["d"]) / 10.0))) if on_tgt else ""
+
+	if scope == "sniper":
+		# Luneta telescópica completa com máscara preta externa, anel óptico e linhas mil-dot
+		var sr: float = minf(VW, VH) * 0.41
+		var mask_col := Color(0.02, 0.025, 0.035, 0.96)
+		# Preenchimento externo ao círculo da luneta usando anel espesso + 4 blocos de borda
+		if cy - sr > 0.0:
+			draw_rect(Rect2(0.0, 0.0, VW, cy - sr + 2.0), mask_col)
+			draw_rect(Rect2(0.0, cy + sr - 2.0, VW, VH - (cy + sr) + 2.0), mask_col)
+		if cx - sr > 0.0:
+			draw_rect(Rect2(0.0, maxf(0.0, cy - sr), cx - sr + 2.0, sr * 2.0), mask_col)
+			draw_rect(Rect2(cx + sr - 2.0, maxf(0.0, cy - sr), VW - (cx + sr) + 2.0, sr * 2.0), mask_col)
+		# Cantos arredondados da máscara circular (polígono de 4 quadrantes fora do círculo)
+		var q_segs: int = 16
+		var corners: Array = [Vector2(cx - sr, cy - sr), Vector2(cx + sr, cy - sr), Vector2(cx + sr, cy + sr), Vector2(cx - sr, cy + sr)]
+		var ang_starts: Array = [PI, PI * 1.5, 0.0, PI * 0.5]
+		for qi in range(4):
+			var poly := PackedVector2Array()
+			poly.append(corners[qi])
+			var a0: float = float(ang_starts[qi])
+			for si in range(q_segs + 1):
+				var a: float = a0 + float(si) / float(q_segs) * (PI * 0.5)
+				poly.append(Vector2(cx + cos(a) * sr, cy + sin(a) * sr))
+			draw_colored_polygon(poly, mask_col)
+		# Anel metálico + sombra interna da lente
+		draw_arc(Vector2(cx, cy), sr, 0.0, TAU, 72, Color(0.05, 0.06, 0.08, 0.95), 5.0, true)
+		draw_arc(Vector2(cx, cy), sr - 3.0, 0.0, TAU, 72, Color(0.7, 0.85, 1.0, 0.18), 1.5, true)
+		# Linhas principais da retícula + marcas mil-dot
+		var line_c := Color(0.06, 0.08, 0.1, 0.92)
+		draw_line(Vector2(cx - sr, cy), Vector2(cx - 8.0, cy), line_c, 1.5)
+		draw_line(Vector2(cx + 8.0, cy), Vector2(cx + sr, cy), line_c, 1.5)
+		draw_line(Vector2(cx, cy - sr), Vector2(cx, cy - 8.0), line_c, 1.5)
+		draw_line(Vector2(cx, cy + 8.0), Vector2(cx, cy + sr), line_c, 1.5)
+		# Bordas grossas externas das hastes (estilo luneta real)
+		draw_line(Vector2(cx - sr, cy), Vector2(cx - sr * 0.52, cy), line_c, 4.0)
+		draw_line(Vector2(cx + sr * 0.52, cy), Vector2(cx + sr, cy), line_c, 4.0)
+		draw_line(Vector2(cx, cy + sr * 0.52), Vector2(cx, cy + sr), line_c, 4.0)
+		for mi in range(1, 5):
+			var mo: float = float(mi) * sr * 0.11
+			draw_line(Vector2(cx - mo, cy - 4.0), Vector2(cx - mo, cy + 4.0), line_c, 1.5)
+			draw_line(Vector2(cx + mo, cy - 4.0), Vector2(cx + mo, cy + 4.0), line_c, 1.5)
+			draw_line(Vector2(cx - 4.0, cy + mo), Vector2(cx + 4.0, cy + mo), line_c, 1.5)
+			draw_line(Vector2(cx - 4.0, cy - mo), Vector2(cx + 4.0, cy - mo), line_c, 1.5)
+		# Ponto central iluminado
+		draw_circle(Vector2(cx, cy), 3.0 if on_tgt else 2.2, Color("#ff3b3b") if on_tgt else Color("#ff8787"))
+		_hud_text("LUNETA " + z_lbl + dist_txt + "  ·  [Scroll / Z] Zoom", cx, cy + sr - 24.0, 12, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
+		return
+
+	if scope == "rpg":
+		# Mira ótica de lança-foguetes com anel e marcas balísticas
+		var rr: float = 28.0 + recoil * 10.0
+		draw_arc(Vector2(cx, cy), rr, 0.0, TAU, 36, Color(0, 0, 0, 0.55), 3.2, true)
+		draw_arc(Vector2(cx, cy), rr, 0.0, TAU, 36, col, 1.6, true)
+		draw_line(Vector2(cx - rr - 14.0, cy), Vector2(cx - 6.0, cy), col, 2.0)
+		draw_line(Vector2(cx + 6.0, cy), Vector2(cx + rr + 14.0, cy), col, 2.0)
+		draw_line(Vector2(cx, cy - rr - 10.0), Vector2(cx, cy - 6.0), col, 2.0)
+		draw_line(Vector2(cx, cy + 6.0), Vector2(cx, cy + rr + 18.0), col, 2.0)
+		for bi in range(1, 4):
+			var by: float = cy + float(bi) * 11.0
+			var bw_b: float = 12.0 - float(bi) * 2.2
+			draw_line(Vector2(cx - bw_b, by), Vector2(cx + bw_b, by), col, 1.6)
+		draw_circle(Vector2(cx, cy), 2.8, Color("#ff4757") if on_tgt else Color("#ffd43b"))
+		_hud_text("MIRA RPG " + z_lbl + dist_txt + "  ·  [Scroll / Z] Zoom", cx, cy + rr + 34.0, 11, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
+		return
+
+	# Mira ADS dinâmica (Pistola, SMG, Escopeta, Rifle)
+	var gap: float = (13.0 if w_key == "shotgun" else 6.0) + recoil * 11.0
+	var arm: float = 11.0 if w_key == "rifle" else 9.0
+	var out_c := Color(0, 0, 0, 0.7)
+	# Contorno escuro para leitura em qualquer fundo
+	draw_line(Vector2(cx - gap - arm, cy), Vector2(cx - gap, cy), out_c, 3.6)
+	draw_line(Vector2(cx + gap, cy), Vector2(cx + gap + arm, cy), out_c, 3.6)
+	draw_line(Vector2(cx, cy - gap - arm), Vector2(cx, cy - gap), out_c, 3.6)
+	draw_line(Vector2(cx, cy + gap), Vector2(cx, cy + gap + arm), out_c, 3.6)
+	# Hastes principais
+	draw_line(Vector2(cx - gap - arm, cy), Vector2(cx - gap, cy), col, 1.8)
+	draw_line(Vector2(cx + gap, cy), Vector2(cx + gap + arm, cy), col, 1.8)
+	draw_line(Vector2(cx, cy - gap - arm), Vector2(cx, cy - gap), col, 1.8)
+	draw_line(Vector2(cx, cy + gap), Vector2(cx, cy + gap + arm), col, 1.8)
+	if w_key == "shotgun":
+		draw_arc(Vector2(cx, cy), gap + 2.0, 0.0, TAU, 24, col, 1.4, true)
+	draw_circle(Vector2(cx, cy), 2.4 if on_tgt else 1.8, Color("#ff4757") if on_tgt else col)
+	if not z_lbl.is_empty():
+		_hud_text("ZOOM " + z_lbl + dist_txt + "  ·  [Scroll / Z] Zoom", cx, cy + gap + arm + 20.0, 11, Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER)
+	elif on_tgt:
+		_hud_text("%dm" % int(round(float(tgt["d"]) / 10.0)), cx, cy + gap + arm + 18.0, 11, Color("#ff8787"), HORIZONTAL_ALIGNMENT_CENTER)

@@ -26,10 +26,9 @@ var _music_ready: Array = [true, false, false, false]
 var _music_thread: Thread = null
 var _thread_stop: bool = false
 
-var _sound_truck_player: AudioStreamPlayer = null
+var _truck_players: Array = []
 var _truck_streams: Array = []
-var _truck_idx: int = -1
-var _truck_gain: float = 0.0
+var _truck_gains: Array = []
 
 var _siren_phase: float = 0.0
 var _eng_freq: float = 50.0
@@ -75,11 +74,7 @@ func init_audio() -> void:
 		mp.volume_db = -80.0
 		add_child(mp)
 		_music_players[s] = mp
-	# Player dedicado para músicas reais da pasta res://sound_truck/ (carros de som NPC na rua)
-	_sound_truck_player = AudioStreamPlayer.new()
-	_sound_truck_player.bus = "Music"
-	_sound_truck_player.volume_db = -80.0
-	add_child(_sound_truck_player)
+	# Players dedicados para músicas reais da pasta res://sound_truck/ (carros de som NPC na rua, sempre em loop contínuo)
 	_load_sound_truck_tracks()
 	# Rádio online real (estilo ETS2 com estações públicas + streams customizados)
 	live_radio = MiradorLiveRadio.new()
@@ -127,7 +122,11 @@ func _load_audio_file(full_path: String) -> AudioStream:
 	return null
 
 func _load_sound_truck_tracks() -> void:
+	for tp in _truck_players:
+		if tp != null: tp.queue_free()
+	_truck_players.clear()
 	_truck_streams.clear()
+	_truck_gains.clear()
 	var seen: Dictionary = {}
 	var candidates: Array = []
 	var dir: DirAccess = DirAccess.open("res://sound_truck")
@@ -152,6 +151,14 @@ func _load_sound_truck_tracks() -> void:
 		var st: AudioStream = _load_audio_file(str(p))
 		if st != null:
 			_truck_streams.append(st)
+			var tp := AudioStreamPlayer.new()
+			tp.bus = "Music"
+			tp.stream = st
+			tp.volume_db = -80.0
+			add_child(tp)
+			tp.play()
+			_truck_players.append(tp)
+			_truck_gains.append(0.0)
 
 func _setup_buses() -> void:
 	if AudioServer.get_bus_index("SFX") < 0:
@@ -385,21 +392,21 @@ func audio_update(dt: float) -> void:
 
 	if live_radio != null:
 		live_radio.update_radio(dt, live_vol)
-	# Atualiza player da pasta sound_truck/
-	_truck_gain = lerpf(_truck_gain, truck_vol, minf(1.0, dt / 0.14))
-	if _sound_truck_player != null:
-		if truck_want_idx >= 0 and truck_want_idx < _truck_streams.size() and truck_want_idx != _truck_idx:
-			_truck_idx = truck_want_idx
-			_sound_truck_player.stream = _truck_streams[_truck_idx]
-		if _truck_gain > 0.002 and _sound_truck_player.stream != null:
-			if not _sound_truck_player.playing:
-				_sound_truck_player.play()
-			_sound_truck_player.volume_db = linear_to_db(clampf(_truck_gain, 0.001, 1.25))
-		else:
-			if _sound_truck_player.playing:
-				_sound_truck_player.volume_db = -80.0
-				if _truck_gain <= 0.001:
-					_sound_truck_player.stop()
+	# Atualiza players da pasta sound_truck/ mantendo-os SEMPRE em loop contínuo (nunca dá stop ao se afastar)
+	for ti in range(_truck_players.size()):
+		var tp: AudioStreamPlayer = _truck_players[ti]
+		if tp == null: continue
+		if paused:
+			if not tp.stream_paused: tp.stream_paused = true
+			continue
+		if tp.stream_paused:
+			tp.stream_paused = false
+		if not tp.playing and tp.stream != null:
+			tp.play()
+		var tgt_g: float = truck_vol if (ti == truck_want_idx) else 0.0
+		var cur_g: float = lerpf(float(_truck_gains[ti]), tgt_g, minf(1.0, dt / 0.14))
+		_truck_gains[ti] = cur_g
+		tp.volume_db = linear_to_db(clampf(cur_g, 0.001, 1.25)) if cur_g > 0.0015 else -80.0
 	AU["play"] = play_st
 	_music_gain = lerpf(_music_gain, mv, minf(1.0, dt / 0.25))
 	for s in range(1, 4):

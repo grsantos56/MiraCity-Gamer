@@ -3,7 +3,7 @@ extends Node
 ## Controle unificado de teclado, mouse livre (câmera ao mover o mouse) e toque (joystick + olhar).
 ## Porta src/game/input.js.
 
-var IN: Dictionary = {"jx": 0.0, "jy": 0.0, "jm": 0.0, "fire": false, "alt": false, "keys": {"u": false, "d": false, "l": false, "r": false}}
+var IN: Dictionary = {"jx": 0.0, "jy": 0.0, "jm": 0.0, "fire": false, "alt": false, "aim": false, "keys": {"u": false, "d": false, "l": false, "r": false}}
 
 var _joy_id: int = -1
 var _joy_ox: float = 0.0
@@ -19,6 +19,9 @@ func set_fire(v: bool) -> void:
 
 func set_alt(v: bool) -> void:
 	IN["alt"] = v
+
+func set_aim(v: bool) -> void:
+	IN["aim"] = v
 
 func set_cursor_free(v: bool) -> void:
 	_cursor_free = v
@@ -43,6 +46,7 @@ func _process(_delta: float) -> void:
 func clear_held() -> void:
 	IN["fire"] = false
 	IN["alt"] = false
+	IN["aim"] = false
 	reset_joy()
 
 func reset_joy() -> void:
@@ -118,6 +122,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not G["paused"]: GState.player_ctrl.try_enter_exit()
 			elif k == KEY_Q:
 				if not G["paused"]: GState.player_ctrl.cycle_weapon()
+			elif k == KEY_Z:
+				if not G["paused"]: GState.player_ctrl.step_weapon_zoom(1, true)
 			elif k == KEY_L:
 				if not G["paused"]: GState.player_ctrl.toggle_headlights()
 			elif k == KEY_H:
@@ -180,28 +186,48 @@ func _unhandled_input(event: InputEvent) -> void:
 			cam["lookT"] = 1.4
 		return
 
-	# Mouse livre no PC: mover o mouse gira a câmera sem clicar/arrastar; roda dá zoom; clique esquerdo atira
+	# Mouse livre no PC: mover o mouse gira a câmera; botão direito mira (arma) ou foca câmera; roda dá zoom
 	if event is InputEventMouseMotion:
 		if not _cursor_free and not OS.has_feature("mobile"):
 			var mm := event as InputEventMouseMotion
 			var cam: Dictionary = GState.renderer.CAM
-			cam["yaw"] = float(cam["yaw"]) + mm.relative.x * 0.0042
-			cam["pitch"] = clampf(float(cam["pitch"]) + mm.relative.y * 0.0028, 0.04, 0.85)
+			var pl_m: Variant = G["player"]
+			var aiming_now: bool = pl_m != null and bool(pl_m.get("aiming", false))
+			var sens_k: float = clampf(float(cam.get("fov", 54.0)) / 54.0, 0.14, 1.0) if aiming_now else 1.0
+			var p_min: float = -0.40 if aiming_now else 0.04
+			var p_max: float = 0.62 if aiming_now else 0.85
+			cam["yaw"] = float(cam["yaw"]) + mm.relative.x * 0.0042 * sens_k
+			cam["pitch"] = clampf(float(cam["pitch"]) + mm.relative.y * 0.0028 * sens_k, p_min, p_max)
 			cam["lookT"] = 1.6
 			if GState.ui != null: GState.ui.hide_hints()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		var pl_b: Variant = G["player"]
+		var can_aim_gun: bool = pl_b != null and pl_b["car"] == null and pl_b["weapon"] != "fists" and int(pl_b["ammo"].get(pl_b["weapon"], 0)) > 0
+		var aiming_now: bool = pl_b != null and bool(pl_b.get("aiming", false))
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			var cam: Dictionary = GState.renderer.CAM
-			cam["zoom"] = clampf(float(cam.get("zoom", 1.0)) - 0.08, 0.7, 1.5)
+			if aiming_now:
+				GState.player_ctrl.step_weapon_zoom(1, false)
+			else:
+				var cam: Dictionary = GState.renderer.CAM
+				cam["zoom"] = clampf(float(cam.get("zoom", 1.0)) - 0.08, 0.7, 1.5)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			var cam: Dictionary = GState.renderer.CAM
-			cam["zoom"] = clampf(float(cam.get("zoom", 1.0)) + 0.08, 0.7, 1.5)
+			if aiming_now:
+				GState.player_ctrl.step_weapon_zoom(-1, false)
+			else:
+				var cam: Dictionary = GState.renderer.CAM
+				cam["zoom"] = clampf(float(cam.get("zoom", 1.0)) + 0.08, 0.7, 1.5)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if _cursor_free and mb.pressed:
 				set_cursor_free(false)
 			elif not _cursor_free:
 				IN["fire"] = mb.pressed
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if not _cursor_free:
-				GState.renderer.toggle_cam_focus(false)
+				if can_aim_gun or not mb.pressed:
+					IN["aim"] = mb.pressed and can_aim_gun
+					if mb.pressed and can_aim_gun:
+						GState.renderer.CAM["focus"] = null
+						GState.renderer.CAM["focusName"] = ""
+				elif mb.pressed:
+					GState.renderer.toggle_cam_focus(false)

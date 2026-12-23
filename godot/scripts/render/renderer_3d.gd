@@ -991,6 +991,9 @@ func update_camera_3(dt: float) -> void:
 	var vp_sz: Vector2 = get_viewport().get_visible_rect().size
 	var aspect: float = vp_sz.x / maxf(vp_sz.y, 1.0)
 	var base_f: float = 70.0 if aspect < 1.0 else 54.0
+	var is_aiming: bool = pl["car"] == null and bool(pl.get("aiming", false))
+	var w_cur: Dictionary = GState.WEAPONS.get(str(pl["weapon"]), {})
+	var is_scope: bool = is_aiming and str(w_cur.get("scope", "")) == "sniper"
 	var dist_v: float; var height: float; var look: float; var fov: float
 	if pl["car"] != null:
 		var c: Dictionary = pl["car"]; var sp: float = c["speed"]
@@ -1002,31 +1005,39 @@ func update_camera_3(dt: float) -> void:
 		fov = base_f + minf(14.0, sp * 0.022)
 		if cmode != 3 and foc == null:
 			CAM["pitch"] += (0.24 - CAM["pitch"]) * (1.0 - exp(-dt * (0.0 if CAM["lookT"] > 0.0 else 1.5)))
+	elif is_aiming:
+		var aim_fov: float = GState.player_ctrl.weapon_aim_fov(pl)
+		fov = aim_fov
+		dist_v = 22.0 if int(pl.get("zoomLvl", 0)) == 0 else 17.0
+		height = 18.0; look = 240.0
 	else:
 		dist_v = 56.0; height = 24.0; look = 15.0
-		fov = base_f * (0.6 if (pl["weapon"] == "sniper" and float(pl.get("aimT", -9.0)) > -1.2) else 1.0)
+		fov = base_f
+		if float(CAM["pitch"]) < 0.04:
+			CAM["pitch"] = lerpf(float(CAM["pitch"]), 0.14, minf(1.0, dt * 8.0))
 
-	# Modos de câmera (V): 0 Padrão, 1 Distante, 2 Próxima/Capô, 3 Aérea
+	# Modos de câmera (V): 0 Padrão, 1 Distante, 2 Próxima/Capô, 3 Aérea (desativados durante mira ADS/luneta)
 	var pitch_use: float = float(CAM["pitch"])
-	if cmode == 1:
-		dist_v *= 1.45; height *= 1.35; fov += 6.0
-	elif cmode == 2:
-		if pl["car"] != null:
-			dist_v = 20.0; height = 13.0; look = 65.0; pitch_use = minf(pitch_use, 0.14)
-		else:
-			dist_v = 34.0; height = 16.0; look = 22.0
-	elif cmode == 3:
-		dist_v = 140.0; height = 165.0; look = 0.0; pitch_use = 0.92
-
-	if aspect < 1.0:
-		dist_v *= 1.45; height *= 1.5
-	var zm: float = float(CAM.get("zoom", 1.0))
-	dist_v *= zm; height *= lerpf(1.0, zm, 0.65)
-	CAM["fov"] += (fov - CAM["fov"]) * (1.0 - exp(-dt * 3.0))
+	if not is_aiming:
+		if cmode == 1:
+			dist_v *= 1.45; height *= 1.35; fov += 6.0
+		elif cmode == 2:
+			if pl["car"] != null:
+				dist_v = 20.0; height = 13.0; look = 65.0; pitch_use = minf(pitch_use, 0.14)
+			else:
+				dist_v = 34.0; height = 16.0; look = 22.0
+		elif cmode == 3:
+			dist_v = 140.0; height = 165.0; look = 0.0; pitch_use = 0.92
+		if aspect < 1.0:
+			dist_v *= 1.45; height *= 1.5
+		var zm: float = float(CAM.get("zoom", 1.0))
+		dist_v *= zm; height *= lerpf(1.0, zm, 0.65)
+	var fov_rate: float = 12.0 if is_aiming else 5.0
+	CAM["fov"] += (fov - CAM["fov"]) * (1.0 - exp(-dt * fov_rate))
 
 	var wrld: Variant = GState.world
 	var fx: float = f["x"]; var fz: float = f["y"]
-	if foc != null:
+	if foc != null and not is_aiming:
 		var ang_f: float = atan2(float(foc["y"]) - fz, float(foc["x"]) - fx)
 		CAM["yaw"] += GMath.ang_diff(ang_f, CAM["yaw"]) * (1.0 - exp(-dt * 6.5))
 		CAM["lookT"] = 0.5
@@ -1035,30 +1046,56 @@ func update_camera_3(dt: float) -> void:
 		base_h = maxf(base_h, pl["car"]["zc"] - GState.physics.phys_of(pl["car"])["hh"])
 	var fy: float = (12.0 if pl["car"] != null else 16.0) + base_h
 	var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
-	var hd: float = dist_v * cos(pitch_use) * 1.05
-	var vd: float = height * 0.3 + dist_v * sin(pitch_use) * 1.25
-	var dd: float = hd
-	var t_s: float = 10.0
-	while t_s <= hd:
-		if wrld.tile_at(fx - cy * t_s, fz - sy * t_s) == GMath.TB:
-			dd = maxf(14.0, t_s - 10.0); break
-		t_s += 8.0
-	var tx: float = fx - cy * dd; var tz: float = fz - sy * dd
-	var ty: float = fy + vd * (dd / maxf(hd, 1.0)) + 4.0
-	for frac in [0.25, 0.5, 0.75, 1.0]:
-		ty = maxf(ty, wrld.ground_h(lerpf(fx, tx, frac), lerpf(fz, tz, frac)) + 10.0 + frac * 6.0)
-	var k: float = 1.0 - exp(-dt * (9.0 if pl["car"] != null else 12.0))
+	var tx: float; var ty: float; var tz: float
+	var look_pt: Vector3
+	if is_scope:
+		# Luneta em primeira pessoa (olho do atirador) olhando exatamente na direção yaw/pitch
+		tx = fx + cy * 5.0
+		tz = fz + sy * 5.0
+		ty = base_h + 16.8
+		var cp: float = cos(pitch_use); var sp_p: float = sin(pitch_use)
+		look_pt = Vector3(tx + cy * cp * 300.0, ty - sp_p * 300.0, tz + sy * cp * 300.0)
+	elif is_aiming:
+		# Mira sobre o ombro direito (over-the-shoulder)
+		var rx_s: float = -sy * 8.2; var rz_s: float = cy * 8.2
+		var hd_a: float = dist_v * cos(clampf(pitch_use, -0.35, 0.55))
+		var dd_a: float = hd_a
+		var t_a: float = 8.0
+		while t_a <= hd_a:
+			if wrld.tile_at(fx + rx_s - cy * t_a, fz + rz_s - sy * t_a) == GMath.TB:
+				dd_a = maxf(10.0, t_a - 6.0); break
+			t_a += 6.0
+		tx = fx + rx_s - cy * dd_a
+		tz = fz + rz_s - sy * dd_a
+		ty = base_h + 17.5 + sin(pitch_use) * dd_a * 0.75
+		ty = maxf(ty, wrld.ground_h(tx, tz) + 8.0)
+		var cp: float = cos(pitch_use); var sp_p: float = sin(pitch_use)
+		look_pt = Vector3(fx + rx_s * 0.35 + cy * cp * 260.0, base_h + 16.0 - sp_p * 260.0, fz + rz_s * 0.35 + sy * cp * 260.0)
+	else:
+		var hd: float = dist_v * cos(pitch_use) * 1.05
+		var vd: float = height * 0.3 + dist_v * sin(pitch_use) * 1.25
+		var dd: float = hd
+		var t_s: float = 10.0
+		while t_s <= hd:
+			if wrld.tile_at(fx - cy * t_s, fz - sy * t_s) == GMath.TB:
+				dd = maxf(14.0, t_s - 10.0); break
+			t_s += 8.0
+		tx = fx - cy * dd; tz = fz - sy * dd
+		ty = fy + vd * (dd / maxf(hd, 1.0)) + 4.0
+		for frac in [0.25, 0.5, 0.75, 1.0]:
+			ty = maxf(ty, wrld.ground_h(lerpf(fx, tx, frac), lerpf(fz, tz, frac)) + 10.0 + frac * 6.0)
+		look_pt = Vector3(fx + cy * look, fy + 2.0, fz + sy * look)
+		if foc != null:
+			var foc_y: float = wrld.surf_h(float(foc["x"]), float(foc["y"])) + 12.0
+			var foc_v := Vector3(float(foc["x"]), foc_y, float(foc["y"]))
+			look_pt = Vector3(fx, fy + 2.0, fz).lerp(foc_v, 0.62)
+	var k: float = 1.0 if is_scope else (1.0 - exp(-dt * (16.0 if is_aiming else (9.0 if pl["car"] != null else 12.0))))
 	if not CAM["init"]:
 		CAM["px"] = tx; CAM["py"] = ty; CAM["pz"] = tz; CAM["init"] = true
 	CAM["px"] += (tx - CAM["px"]) * k; CAM["py"] += (ty - CAM["py"]) * k; CAM["pz"] += (tz - CAM["pz"]) * k
 	CAM["fx"] = fx; CAM["fz"] = fz
-	var sh: float = G["cam"]["shake"] * 0.6
+	var sh: float = G["cam"]["shake"] * (0.22 if is_scope else 0.6)
 	camera.position = Vector3(CAM["px"] + (randf() - 0.5) * sh, CAM["py"] + (randf() - 0.5) * sh, CAM["pz"] + (randf() - 0.5) * sh)
-	var look_pt := Vector3(fx + cy * look, fy + 2.0, fz + sy * look)
-	if foc != null:
-		var foc_y: float = wrld.surf_h(float(foc["x"]), float(foc["y"])) + 12.0
-		var foc_v := Vector3(float(foc["x"]), foc_y, float(foc["y"]))
-		look_pt = Vector3(fx, fy + 2.0, fz).lerp(foc_v, 0.62)
 	camera.look_at(look_pt, Vector3.UP)
 	if absf(camera.fov - CAM["fov"]) > 0.1:
 		camera.fov = CAM["fov"]
@@ -1172,7 +1209,8 @@ func _sync_entities(dt: float) -> void:
 			p["_m"] = S
 			if not mesh_owners.has(p): mesh_owners.append(p)
 		var S: Dictionary = p["_m"]; var root: Node3D = S["root"]
-		root.visible = true
+		var hide_scope: bool = p["pk"] == "player" and bool(p.get("aiming", false)) and str(p["weapon"]) == "sniper"
+		root.visible = not hide_scope
 		if ride:
 			var inner: Node3D = p["car"]["_m"]["inner"]
 			var s: Dictionary = p["car"]["spec"]; var ln: float = s["len"]
