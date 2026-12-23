@@ -250,6 +250,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	var city_on: bool = city.setup()
 	_init_trees_3d()
 	if city_on:
+		city.set_terrain(GState.world)
 		city.init_trees(tr3_list, GState.world); city.init_signals(GState.world)
 	GState.grass.init_grass(self)
 	lamps.clear()
@@ -257,6 +258,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	_build_bridge_meshes()
 	_build_props()
 	_build_custom_landmarks()
+	_build_speed_bumps()
 	for o in GState.world.decor:
 		if o["type"] == "lamp":
 			var lp := {"x": o["x"], "y": o["y"], "h": 45.5, "px": o["x"], "py": o["y"]}
@@ -741,6 +743,13 @@ func _build_custom_landmarks() -> void:
 			if lnode != null:
 				_landmark_lights.append([lnode, 0.28 if ln == "Luz1" else 0.0, 2.0 if ln == "Luz1" else 1.5])
 
+func _build_speed_bumps() -> void:
+	var node: Node3D = GState.mesh_builder.build_speed_bumps_node(GState.world)
+	if node.get_child_count() > 0:
+		add_child(node)
+	else:
+		node.queue_free()
+
 func _build_signs() -> void:
 	const COLS: Dictionary = {
 		"hosp": ["#ffffff", "#d32f2f"], "pol": ["#1f3a7a", "#ffffff"], "bank": ["#1f6f5c", "#ffe08a"],
@@ -817,7 +826,7 @@ func _sync_lights() -> void:
 		if far: continue
 		var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
 		m.material_override = tl_mats.get(st, tl_mats["red"])
-		m.position.y = wrld.ground_h(o["x"], o["y"]) + (44.0 if st == "green" else (48.0 if st == "yellow" else 52.0))
+		m.position.y = wrld.surf_h(o["x"], o["y"]) + (44.0 if st == "green" else (48.0 if st == "yellow" else 52.0))
 
 func _build_vending_machines() -> void:
 	var wrld: Variant = GState.world
@@ -903,7 +912,7 @@ func _sync_night_lights() -> void:
 			var p: OmniLight3D = lamp_pl[i]; var j: int = best[i]
 			if j < 0: p.visible = false; continue
 			var l: Dictionary = lamps[j]; p.visible = true; p.light_energy = (0.45 + 0.35 * n) * 5.8
-			p.position = Vector3(l["x"], wrld.surf_h(l["x"], l["y"]) + float(l["h"]) - 3.0, l["y"])
+			p.position = Vector3(l["x"], wrld.surf_h(l["px"], l["py"]) + float(l["h"]) - 3.0, l["y"])
 	# Farol dianteiro do protagonista posicionado À FRENTE do para-choque (não dentro do carro)
 	var c: Variant = GState.G["player"]["car"]
 	if c != null and car_hl_on(c, n):

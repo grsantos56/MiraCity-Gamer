@@ -1750,3 +1750,155 @@ func make_supermercado_pais_filhos() -> Node3D:
 
 	return root
 
+# ---------- Lombadas (quebra-molas) 3D com faixas amarelas, tachões e placa A-18 ----------
+func _make_lombada_sign_tex() -> ImageTexture:
+	const S: int = 128
+	var img := Image.create(S, S, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var half: float = float(S) * 0.5
+	var c_yel := Color("#f5c400")
+	var c_blk := Color("#16181a")
+	for py in range(S):
+		for px in range(S):
+			var dx: float = absf(float(px) + 0.5 - half)
+			var dy: float = absf(float(py) + 0.5 - half)
+			var manh: float = dx + dy
+			if manh > half - 2.0:
+				continue
+			var col: Color = c_yel
+			if manh > half - 9.0 and manh < half - 4.0:
+				col = c_blk
+			# Símbolo oficial A-18 (base reta + calombo arredondado no centro)
+			var ux: float = (float(px) - half) / half # -1..1
+			var uy: float = (float(py) - half) / half # -1..1 (positivo para baixo)
+			if uy >= 0.06 and uy <= 0.24 and absf(ux) <= 0.56:
+				col = c_blk
+			elif absf(ux) <= 0.34 and uy <= 0.14:
+				var hump_y: float = 0.14 - 0.30 * cos((ux / 0.34) * PI * 0.5)
+				if uy >= hump_y:
+					col = c_blk
+			img.set_pixel(px, py, col)
+	return ImageTexture.create_from_image(img)
+
+func build_speed_bumps_node(wrld: Variant) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SpeedBumps"
+	if wrld.BUMPS.is_empty():
+		return root
+
+	var g_hump: Dictionary = gb_new()
+	var g_metal: Dictionary = gb_new()
+	var g_sign: Dictionary = gb_new()
+
+	var c_asp: Color = c3("#26292e")
+	var c_yel: Color = c3("#f4c41c")
+	var c_stud: Color = c3("#ffe066")
+	var c_post: Color = c3("#8d949b")
+	var c_back: Color = c3("#495057")
+
+	const NU: int = 8
+	const NV: int = 8
+
+	for b in wrld.BUMPS:
+		var bx: float = float(b["x"]); var by: float = float(b["y"])
+		var dx: float = float(b["dx"]); var dy: float = float(b["dy"])
+		var nx: float = -dy; var ny: float = dx
+		var hw: float = float(b["hw"]); var hl: float = float(b["hl"]); var bh: float = float(b["h"])
+
+		# Malha curva acompanhando exatamente o relevo (ground_h) em cada vértice
+		var grid_p: Array = []
+		grid_p.resize((NU + 1) * (NV + 1))
+		for iu in range(NU + 1):
+			var tu: float = -1.0 + 2.0 * float(iu) / float(NU)
+			var u: float = tu * hl
+			var lift: float = bh * 0.5 * (1.0 + cos(tu * PI)) + (0.14 if absf(tu) < 0.99 else -0.15)
+			for iv in range(NV + 1):
+				var tv: float = -1.0 + 2.0 * float(iv) / float(NV)
+				var v: float = tv * hw
+				var wx: float = bx + dx * u + nx * v
+				var wy: float = by + dy * u + ny * v
+				var edge_fade: float = 1.0 - maxf(0.0, (absf(tv) - 0.88) / 0.12)
+				var wh: float = wrld.ground_h(wx, wy) + lift * edge_fade
+				grid_p[iu * (NV + 1) + iv] = Vector3(wx, wh, wy)
+
+		for iu in range(NU):
+			for iv in range(NV):
+				var p00: Vector3 = grid_p[iu * (NV + 1) + iv]
+				var p10: Vector3 = grid_p[(iu + 1) * (NV + 1) + iv]
+				var p11: Vector3 = grid_p[(iu + 1) * (NV + 1) + (iv + 1)]
+				var p01: Vector3 = grid_p[iu * (NV + 1) + (iv + 1)]
+				# Faixas zebradas amarelas e pretas características das lombadas brasileiras
+				var stripe: bool = ((iv + (1 if iu >= NU / 2 else 0)) % 2 == 0) and iu >= 1 and iu < NU - 1
+				var col: Color = c_yel if stripe else c_asp
+				# Garante normal para cima (+Y) independente da orientação da rua
+				var nrm: Vector3 = (p10 - p00).cross(p11 - p00)
+				if nrm.y >= 0.0:
+					gb_poly(g_hump, [p00, p10, p11, p01], col, null)
+				else:
+					gb_poly(g_hump, [p00, p01, p11, p10], col, null)
+
+		# Tachões refletivos amarelos nas bordas da lombada
+		for side_u in [-1.0, 1.0]:
+			for ti in range(4):
+				var v: float = lerpf(-hw * 0.78, hw * 0.78, float(ti) / 3.0)
+				var u: float = side_u * (hl + 2.2)
+				var tx: float = bx + dx * u + nx * v
+				var ty: float = by + dy * u + ny * v
+				var th: float = wrld.ground_h(tx, ty)
+				gb_box(g_metal, tx - 0.85, th, ty - 0.85, tx + 0.85, th + 0.55, ty + 0.85, c_stud, {"bottom": true})
+
+		# Placa oficial A-18 (Saliência ou Lombada) na calçada ao lado
+		if bool(b.get("sign_ok", false)):
+			var sx: float = float(b["sx"]); var sy: float = float(b["sy"])
+			var sh: float = wrld.ground_h(sx, sy)
+			# Poste metálico galvanizado (2,5 m de altura)
+			gb_box(g_metal, sx - 0.55, sh - 4.0, sy - 0.55, sx + 0.55, sh + 24.5, sy + 0.55, c_post, {"bottom": true})
+			# Chapa da placa em losango nos dois sentidos da rua (frente e verso legíveis)
+			var sr: float = 5.4
+			var cy: float = sh + 22.8
+			# Face voltada para quem vem no sentido +d (normal = -d)
+			var f_off: Vector3 = Vector3(-dx, 0.0, -dy) * 0.75
+			var b_off: Vector3 = Vector3(dx, 0.0, dy) * 0.75
+			var right_v: Vector3 = Vector3(nx, 0.0, ny) * sr
+			var up_v: Vector3 = Vector3(0.0, sr, 0.0)
+			var ctr := Vector3(sx, cy, sy)
+			# Frente (encarando quem chega pelo lado -d)
+			var fc: Vector3 = ctr + f_off
+			gb_poly(g_sign, [fc - right_v - up_v, fc + right_v - up_v, fc + right_v + up_v, fc - right_v + up_v], Color.WHITE, [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+			# Verso (encarando quem chega pelo lado +d)
+			var bc: Vector3 = ctr + b_off
+			gb_poly(g_sign, [bc + right_v - up_v, bc - right_v - up_v, bc - right_v + up_v, bc + right_v + up_v], Color.WHITE, [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+			# Miolo fino escuro entre as duas faces da placa
+			gb_box(g_metal, sx - 0.65, cy - 2.0, sy - 0.65, sx + 0.65, cy + 2.0, sy + 0.65, c_back, {"bottom": true})
+
+	var hump_mat := StandardMaterial3D.new()
+	hump_mat.vertex_color_use_as_albedo = true
+	hump_mat.vertex_color_is_srgb = false
+	hump_mat.albedo_texture = GData.get_tex("asfalto", true)
+	hump_mat.roughness = 0.82
+	hump_mat.metallic = 0.04
+
+	var metal_mat := StandardMaterial3D.new()
+	metal_mat.vertex_color_use_as_albedo = true
+	metal_mat.vertex_color_is_srgb = false
+	metal_mat.roughness = 0.40
+	metal_mat.metallic = 0.55
+
+	var sign_mat := StandardMaterial3D.new()
+	sign_mat.albedo_texture = _make_lombada_sign_tex()
+	sign_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	sign_mat.alpha_scissor_threshold = 0.5
+	sign_mat.roughness = 0.35
+	sign_mat.metallic = 0.15
+	sign_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	for pair in [[g_hump, hump_mat, false], [g_metal, metal_mat, true], [g_sign, sign_mat, true]]:
+		if pair[0]["p"].is_empty(): continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = gb_geo(pair[0])
+		mi.material_override = pair[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if pair[2] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+
+	return root
+

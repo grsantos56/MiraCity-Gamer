@@ -122,11 +122,15 @@ var DK: PackedFloat32Array = PackedFloat32Array()
 var DEM: PackedFloat32Array = PackedFloat32Array()
 var RIVERS: Array = []
 var BRIDGES: Array = []
+var BUMPS: Array = []
+var _bump_grid: Dictionary = {}
+const BUMP_CELL: float = 160.0
 # Pontes: espessura da laje, largura da calçada e altura do meio-fio (o desenho e a física usam os mesmos números)
 const DECK_T: float = 8.0
 const WALK_W: float = 16.0
 const CURB_H: float = 3.2
 var HG0: PackedFloat32Array = PackedFloat32Array() # relevo antes de escavar os rios
+var HG_CITY_DELTA: PackedFloat32Array = PackedFloat32Array() # deslocamento vertical aplicado por _sculpt_city_slopes()
 var CD: PackedFloat32Array = PackedFloat32Array()  # distância de cada ponto da grade até a margem
 var NB: PackedByteArray = PackedByteArray()        # quadrados onde não se constrói (leito, margem e pontes)
 var BFL: PackedByteArray = PackedByteArray()       # células da grade com tabuleiro de ponte
@@ -843,10 +847,48 @@ func deck_h(x: float, y: float) -> float:
 			h = lerpf(q[2], q[5], t) + (CURB_H if walk else 1.2)
 	return h
 
-# Altura onde se pisa: o tabuleiro da ponte ou o chão
+# Elevação de lombadas (quebra-molas) no ponto (x, y) — O(1) via grade espacial
+func bump_h(x: float, y: float) -> float:
+	if _bump_grid.is_empty(): return 0.0
+	var key: int = int(floor(x / BUMP_CELL)) * 10000 + int(floor(y / BUMP_CELL))
+	var L: Variant = _bump_grid.get(key, null)
+	if L == null: return 0.0
+	var bh: float = 0.0
+	for b in L:
+		var rx: float = x - float(b["x"]); var ry: float = y - float(b["y"])
+		var dx: float = float(b["dx"]); var dy: float = float(b["dy"])
+		var u: float = rx * dx + ry * dy
+		var hl: float = float(b["hl"])
+		if absf(u) >= hl: continue
+		var v: float = -rx * dy + ry * dx
+		if absf(v) >= float(b["hw"]): continue
+		var h_cur: float = float(b["h"]) * 0.5 * (1.0 + cos((u / hl) * PI))
+		if h_cur > bh: bh = h_cur
+	return bh
+
+# Detecta se há lombada à frente do veículo (para o tráfego NPC reduzir velocidade)
+func bump_ahead(x: float, y: float, fx: float, fy: float, max_d: float = 85.0) -> bool:
+	if _bump_grid.is_empty(): return false
+	var cx: float = x + fx * (max_d * 0.5); var cy: float = y + fy * (max_d * 0.5)
+	var gx0: int = int(floor((cx - max_d) / BUMP_CELL)); var gx1: int = int(floor((cx + max_d) / BUMP_CELL))
+	var gy0: int = int(floor((cy - max_d) / BUMP_CELL)); var gy1: int = int(floor((cy + max_d) / BUMP_CELL))
+	for gx in range(gx0, gx1 + 1):
+		for gy in range(gy0, gy1 + 1):
+			var L: Variant = _bump_grid.get(gx * 10000 + gy, null)
+			if L == null: continue
+			for b in L:
+				var rx: float = float(b["x"]) - x; var ry: float = float(b["y"]) - y
+				var fwd: float = rx * fx + ry * fy
+				if fwd < -12.0 or fwd > max_d: continue
+				var lat: float = absf(-rx * fy + ry * fx)
+				if lat < float(b["hw"]) + 10.0:
+					return true
+	return false
+
+# Altura onde se pisa: o tabuleiro da ponte ou o chão (+ lombadas)
 func surf_h(x: float, y: float) -> float:
 	var d: float = deck_h(x, y)
-	return ground_h(x, y) if d == -INF else d
+	return (ground_h(x, y) + bump_h(x, y)) if d == -INF else d
 
 func _h0(x: float, y: float) -> float:
 	var fx: float = clampf(x / HGS, 0.0, float(HGW) - 1.001)
@@ -913,7 +955,12 @@ func build_terrain() -> void:
 
 	# a ladeira da Rui Barbosa e demais subidas/planos vêm antes: o rio é escavado sobre o relevo final
 	_sculpt_rui_barbosa_slope()
+	var hg_pre_city: PackedFloat32Array = HG.duplicate()
 	_sculpt_city_slopes()
+	HG_CITY_DELTA = PackedFloat32Array()
+	HG_CITY_DELTA.resize(HG.size())
+	for k in range(HG.size()):
+		HG_CITY_DELTA[k] = HG[k] - hg_pre_city[k]
 	_carve_rivers()
 
 func _carve_rivers() -> void:
@@ -2043,6 +2090,7 @@ func gen_world() -> void:
 		a["bld"] = b
 
 	gen_places(area_polys, rng)
+	build_speed_bumps()
 
 	# praça principal: igreja e árvores
 	var pz: Variant = null
@@ -2629,6 +2677,96 @@ func _find_area(arr: Array, pred: Callable) -> Variant:
 		if pred.call(a):
 			return a
 	return null
+
+func build_speed_bumps() -> void:
+	BUMPS.clear()
+	_bump_grid.clear()
+	var edges: Array = RG["edges"]
+	if edges.is_empty():
+		return
+
+	const HL: float = 10.5 # meia extensão ao longo da via (2,1 m total)
+	const BH: float = 1.85 # altura central da lombada (~18,5 cm)
+	const MIN_SP2: float = 420.0 * 420.0
+
+	var try_add: Callable = func(ei: int, s_want: float) -> bool:
+		var e: Dictionary = edges[ei]
+		if e["s"] == 2 or e["bridge"] or float(e["len"]) < 230.0:
+			return false
+		var s: float = clampf(s_want, 95.0, float(e["len"]) - 95.0)
+		var p: Dictionary = point_at(e, s)
+		var px: float = float(p["x"]); var py: float = float(p["y"])
+		var dx: float = float(p["dx"]); var dy: float = float(p["dy"])
+		if deck_h(px, py) != -INF or shore(px, py).x < 45.0:
+			return false
+		for ob in BUMPS:
+			if GMath.dist2(px, py, float(ob["x"]), float(ob["y"])) < MIN_SP2:
+				return false
+		var hw: float = maxf(24.0, float(e["hw"]) * 0.94)
+		# Posiciona a placa A-18 (Lombada) na calçada direita da via, fora da pista e de prédios
+		var sx: float = px - dy * (float(e["hw"]) + 9.0)
+		var sy: float = py + dx * (float(e["hw"]) + 9.0)
+		var sign_ok: bool = true
+		var st_t: int = tile_at(sx, sy)
+		if st_t == GMath.TW or st_t == GMath.TB or on_road(sx, sy, 2.0):
+			sx = px + dy * (float(e["hw"]) + 9.0)
+			sy = py - dx * (float(e["hw"]) + 9.0)
+			st_t = tile_at(sx, sy)
+			if st_t == GMath.TW or st_t == GMath.TB or on_road(sx, sy, 2.0):
+				sign_ok = false
+		var b: Dictionary = {
+			"x": px, "y": py, "dx": dx, "dy": dy,
+			"hw": hw, "hl": HL, "h": BH, "ei": ei,
+			"sign_ok": sign_ok, "sx": sx, "sy": sy,
+		}
+		BUMPS.append(b)
+		var pad: float = maxf(hw, HL) + 8.0
+		var gx0: int = int(floor((px - pad) / BUMP_CELL)); var gx1: int = int(floor((px + pad) / BUMP_CELL))
+		var gy0: int = int(floor((py - pad) / BUMP_CELL)); var gy1: int = int(floor((py + pad) / BUMP_CELL))
+		for gx in range(gx0, gx1 + 1):
+			for gy in range(gy0, gy1 + 1):
+				var key: int = gx * 10000 + gy
+				if not _bump_grid.has(key): _bump_grid[key] = []
+				_bump_grid[key].append(b)
+		return true
+
+	# 1) Pontos prioritários: escolas, hospital, delegacia, praça, mercado, supermercado da esquina e principais acessos
+	var targets: Array = [
+		[25120.0, 14690.0], # Supermercado Pais & Filhos (Rua Rui Barbosa)
+		[25850.0, 13450.0], # Rua Rui Barbosa (meio da subida)
+		[37850.0, 9620.0],  # Av. Conselheiro Yedo Lobão (antes da subida)
+		[43150.0, 9320.0],  # Rua da Chapada (Vila Cabral)
+		[35600.0, 12980.0], # Rua Professor Francisco Câmara
+		[31050.0, 17100.0], # Rua dos Arcanjos
+		[31650.0, 21100.0], # Rua do Boné
+		[27600.0, 14600.0], # Travessa Menino Jesus
+		[31750.0, 7200.0],  # Muriçoca (Av. Conselheiro Yedo Lobão)
+		[22200.0, 11850.0], # Bairro Estrela
+		[22100.0, 14800.0], # Bairro Novo
+		[29600.0, 21700.0], # Alto do Bode
+		[34400.0, 24100.0], # Boné
+	]
+	for k in ["escola", "hosp", "pol", "park", "market", "safe", "posto", "bank"]:
+		if PLACES.has(k):
+			targets.append([float(PLACES[k]["x"]), float(PLACES[k]["y"])])
+	for poi in GData.OSMD.get("pois", []):
+		if str(poi[0]) == "school" or str(poi[0]) == "hospital":
+			targets.append([float(poi[2]), float(poi[3])])
+
+	for pt in targets:
+		var nr: Variant = nearest_road(float(pt[0]), float(pt[1]), 340.0, func(e): return e["s"] != 2 and not e["bridge"] and float(e["len"]) >= 230.0)
+		if nr != null:
+			try_add.call(int(nr["e"]), float(nr["s"]))
+
+	# 2) Completa cobertura equilibrada nas principais avenidas urbanas asfaltadas/calçadas
+	for i in range(edges.size()):
+		if BUMPS.size() >= 28:
+			break
+		var e: Dictionary = edges[i]
+		if not e["urban"] or not e["main"] or e["s"] == 2 or e["bridge"] or float(e["len"]) < 420.0:
+			continue
+		if GMath.hash2(i * 37, int(e["len"])) < 0.45:
+			try_add.call(i, float(e["len"]) * 0.5)
 
 # ---------- pontos livres / spawn ----------
 func free_spot(x: float, y: float, max_r: float = 400.0) -> Dictionary:
