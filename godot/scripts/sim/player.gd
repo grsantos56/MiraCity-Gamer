@@ -192,13 +192,15 @@ func player_fire() -> void:
 		start_reload(pl["weapon"]); return
 	var yaw: float = GState.renderer.CAM["yaw"]
 	var is_aiming: bool = bool(pl.get("aiming", false))
-	var tgt: Variant = find_reticle_target(pl, yaw, w["range"]) if is_aiming else find_target(pl["x"], pl["y"], yaw, w["range"], false)
-	var ang: float = atan2(tgt["y"] - pl["y"], tgt["x"] - pl["x"]) if tgt != null else yaw
+	var sol: Dictionary = GState.aim.solve(pl, w) if is_aiming else {}
+	var tgt: Variant = sol["tgt"] if is_aiming else find_target(pl["x"], pl["y"], yaw, w["range"], false)
+	var ang: float = sol["a"] if is_aiming else (atan2(tgt["y"] - pl["y"], tgt["x"] - pl["x"]) if tgt != null else yaw)
 	if tgt != null:
 		G["aimAt"] = tgt["e"]; G["aimT"] = 0.35
 	pl["a"] = ang; pl["aimT"] = 0.45
-	var eff_spread: float = float(w.get("spread", 0.0)) * (float(w.get("aimSpread", 0.45)) if is_aiming else 1.0)
-	GState.combat.fire_bullet(pl, pl["x"] + cos(ang) * 14.0, pl["y"] + sin(ang) * 14.0, ang, w, eff_spread)
+	var off: float = 5.0 if sol.has("sl") else 14.0
+	GState.combat.fire_bullet(pl, pl["x"] + cos(ang) * off, pl["y"] + sin(ang) * off, ang, w, GState.aim.spread(pl, w), sol)
+	GState.aim.kick(pl["weapon"], is_aiming)
 	pl["ammo"][pl["weapon"]] -= 1; pl["mag"][pl["weapon"]] -= 1
 	if pl["mag"][pl["weapon"]] <= 0: start_reload(pl["weapon"])
 	pl["fireCd"] = w["rate"]
@@ -631,6 +633,7 @@ func update_player(dt: float) -> void:
 		var is_aiming: bool = has_gun and bool(in_d.get("aim", false))
 		pl["aiming"] = is_aiming
 		if not is_aiming:
+			GState.aim.release()
 			pl["zoomLvl"] = 0
 			pl["aimTarget"] = null
 		var stam: float = float(pl.get("stam", 100.0))
@@ -662,7 +665,11 @@ func update_player(dt: float) -> void:
 			pl["a"] += GMath.ang_diff(float(CAM["yaw"]), float(pl["a"])) * minf(1.0, dt * 18.0)
 			pl["aimT"] = maxf(float(pl["aimT"]), 0.25)
 			var w_cur: Dictionary = GState.WEAPONS[pl["weapon"]]
-			pl["aimTarget"] = find_reticle_target(pl, float(CAM["yaw"]), float(w_cur["range"]))
+			GState.aim.assist(pl, dt)
+			pl["aimTarget"] = GState.aim.under(pl, float(w_cur["range"]))
+			if pl["aimTarget"] == null:
+				var alvo: Variant = find_reticle_target(pl, float(CAM["yaw"]), float(w_cur["range"]))
+				if alvo != null and alvo["e"].get("kind", "") != "ped": pl["aimTarget"] = alvo
 		elif mv["m"] > 0.1 and pl["aimT"] <= 0.0 and pl["atk"] == null:
 			pl["a"] += GMath.ang_diff(atan2(wy, wx), pl["a"]) * (1.0 - exp(-dt * 10.0)) # vira o corpo, não estala
 		elif pl["atk"] == null and pl["foe"] != null and pl["weapon"] == "fists" and GMath.dist(pl["x"], pl["y"], pl["foe"]["x"], pl["foe"]["y"]) < 45.0:

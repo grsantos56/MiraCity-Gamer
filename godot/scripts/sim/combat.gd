@@ -8,7 +8,7 @@ const MUZZLE: Dictionary = {
 }
 var rg_seq: int = 0
 
-func fire_bullet(owner: Dictionary, x: float, y: float, ang: float, w: Dictionary, spread: Variant = null) -> void:
+func fire_bullet(owner: Dictionary, x: float, y: float, ang: float, w: Dictionary, spread: Variant = null, sol: Dictionary = {}) -> void:
 	var G: Dictionary = GState.G
 	var n: int = int(w.get("pellets", 1))
 	owner["shotAt"] = G["clock"]
@@ -16,20 +16,24 @@ func fire_bullet(owner: Dictionary, x: float, y: float, ang: float, w: Dictionar
 	var sp_v: float = float(spread) if spread != null else float(w.get("spread", 0.0))
 	for _k in range(n):
 		var a: float = ang + GMath.rnd(-1.0, 1.0) * sp_v
-		G["bullets"].append({
+		var b: Dictionary = {
 			"x": x, "y": y, "px": x, "py": y,
 			"vx": cos(a) * w["speed"], "vy": sin(a) * w["speed"],
 			"life": w["range"] / w["speed"], "dmg": w["dmg"] * mul,
 			"owner": owner, "rocket": bool(w.get("rocket", 0)),
-		})
+		}
+		if sol.has("sl"): # tiro mirado: a bala tem altura e inclinação
+			b["ox"] = owner["x"]; b["oy"] = owner["y"]; b["h0"] = sol["h0"]; b["sl"] = float(sol["sl"]) + GMath.rnd(-1.0, 1.0) * sp_v * 0.45
+		G["bullets"].append(b)
 	var snd: String = str(w.get("snd", "pistol"))
 	var mz: Variant = MUZZLE.get(snd, null) if owner.get("car", null) == null else null
 	var ca: float = cos(ang); var sa: float = sin(ang)
 	var px: float = owner["x"] + ca * mz[0] - sa * mz[1] if mz != null else x
 	var py: float = owner["y"] + sa * mz[0] + ca * mz[1] if mz != null else y
-	var pt: Dictionary = GState.part(px, py, ca * 40.0, sa * 40.0, 0.06, 14.0 if w.get("rocket", 0) else 9.0, "rgba(255,230,140,1)", "flash")
+	var pt: Dictionary = GState.part(px, py, ca * 40.0, sa * 40.0, 0.06, 14.0 if w.get("rocket", 0) else (5.0 if owner["pk"] == "player" else 9.0), "rgba(255,230,140,1)", "flash")
 	if mz != null:
-		pt["h"] = mz[2]
+		pt["h"] = mz[2] + float(sol.get("sl", 0.0)) * mz[0]
+		GState.renderer.muzzle_flash(px, pt["h"], py, owner["pk"] == "player")
 	GState.audio.sfx(snd, x, y, 1.0 if owner["pk"] == "player" else 0.55)
 	for p in G["peds"]:
 		if not p["alive"] or p["car"] != null or p["pk"] != "civ": continue
@@ -62,10 +66,12 @@ func update_bullets(dt: float) -> void:
 				var x: float = lerpf(b["px"], b["x"], frac)
 				var y: float = lerpf(b["py"], b["y"], frac)
 				var t: int = wrld.tile_at(x, y)
-				if t == GMath.TB or t == GMath.TF:
+				var hz: float = bullet_h(b, x, y)
+				var chao: bool = b.has("sl") and hz < wrld.surf_h(x, y)
+				if t == GMath.TB or t == GMath.TF or chao:
 					dead = true; b["x"] = x; b["y"] = y
 					if b["rocket"]: GState.vehicles.explode(x, y, b["owner"])
-					else: GState.sparks(x, y, 3)
+					else: _impact(b, x, y, hz, chao)
 					break
 		if not dead:
 			var own: Dictionary = b["owner"]
@@ -75,10 +81,19 @@ func update_bullets(dt: float) -> void:
 				if own["pk"] == "gang" and p["pk"] != "player" and p["pk"] != "cop": continue
 				if absf(p["x"] - b["x"]) > 40.0 and absf(p["x"] - b["px"]) > 40.0: continue
 				var r2: float = (p["r"] + 2.0) * (p["r"] + 2.0)
+				if b.has("sl"): r2 = 25.0
 				if coll.seg_point_dist2(b["px"], b["py"], b["x"], b["y"], p["x"], p["y"]) < r2:
+					var hz: float = bullet_h(b, p["x"], p["y"]); var part: float = 1.0; var head: bool = false
+					if b.has("sl"):
+						var B: Dictionary = GState.aim.body(p)
+						if hz < B["foot"] - 0.5 or hz > B["top"] + 0.6: continue # passou por cima ou por baixo
+						head = hz >= B["neck"]
+						part = MiradorAim.HEAD_MUL if head else (MiradorAim.LEG_MUL if hz < B["hip"] else 1.0)
 					if b["rocket"]:
 						GState.vehicles.explode(b["x"], b["y"], own); dead = true; break
-					hurt_ped(p, b["dmg"], own, b["vx"] * 0.05, b["vy"] * 0.05)
+					var v0: float = p["hp"] + p["armor"]
+					hurt_ped(p, b["dmg"] * part, own, b["vx"] * 0.05, b["vy"] * 0.05)
+					if own["pk"] == "player": GState.aim.on_hit(p, v0 - maxf(0.0, p["hp"]) - p["armor"], head, hz)
 					GState.blood(p["x"], p["y"], 4); dead = true; break
 		if not dead:
 			var own: Dictionary = b["owner"]
@@ -90,6 +105,9 @@ func update_bullets(dt: float) -> void:
 				for cc in GState.vehicles.car_circles(c):
 					if coll.seg_point_dist2(b["px"], b["py"], b["x"], b["y"], cc[0], cc[1]) < r2:
 						hit = true; break
+				if hit and b.has("sl"):
+					var hz: float = bullet_h(b, c["x"], c["y"]) - wrld.surf_h(c["x"], c["y"])
+					hit = hz < float(GState.physics.phys_of(c)["hh"]) * 2.0 + 4.0
 				if hit:
 					if b["rocket"]:
 						GState.vehicles.explode(b["x"], b["y"], own); dead = true; break
@@ -116,6 +134,27 @@ func update_bullets(dt: float) -> void:
 			dead = true
 		if dead:
 			bullets.remove_at(i)
+
+## altura da bala no ponto (x, y): a dos tiros mirados sobe ou desce em linha reta
+func bullet_h(b: Dictionary, x: float, y: float) -> float:
+	if b.has("sl"): return float(b["h0"]) + float(b["sl"]) * GMath.dist(b["ox"], b["oy"], x, y)
+	return GState.world.surf_h(x, y) + 12.0
+
+## faísca, poeira e furo onde a bala bateu; a parede de verdade pode estar um pouco adiante do quadrado do mapa
+func _impact(b: Dictionary, x: float, y: float, hz: float, chao: bool) -> void:
+	var d := Vector2(b["vx"], b["vy"]).normalized()
+	if not chao:
+		var ok: bool = false
+		for i in range(-10, 32, 2):
+			if GState.collision.wall_at(x + d.x * i, y + d.y * i):
+				hz = bullet_h(b, x + d.x * i, y + d.y * i); x += d.x * i; y += d.y * i; ok = true; break
+		for i in range(3):
+			var s: Dictionary = GState.part(x - d.x * 2.0, y - d.y * 2.0, -d.x * 60.0 + GMath.rnd(-90.0, 90.0), -d.y * 60.0 + GMath.rnd(-90.0, 90.0), GMath.rnd(0.12, 0.25), 0.6, "#ffd56b", "spark")
+			s["h"] = maxf(0.5, hz - GState.world.surf_h(x, y)); s["vh"] = GMath.rnd(-20.0, 60.0)
+		if not ok: return
+	var pt: Dictionary = GState.part(x - d.x * 2.0, y - d.y * 2.0, -d.x * 25.0, -d.y * 25.0, 0.4, 1.7, "rgba(190,178,160,0.45)", "smoke")
+	pt["h"] = maxf(0.5, hz - GState.world.surf_h(x, y)); pt["vh"] = 8.0
+	GState.renderer.bullet_hole(Vector3(x, hz, y), Vector3(d.x, float(b.get("sl", 0.0)), d.y).normalized())
 
 func knock_ped(p: Dictionary, vx: float, vy: float, vz: float, mode: String, down: bool = true) -> void:
 	rg_seq += 1

@@ -212,8 +212,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			var sens_k: float = clampf(float(cam.get("fov", 54.0)) / 54.0, 0.14, 1.0) if aiming_now else 1.0
 			var p_min: float = -0.40 if aiming_now else -0.28
 			var p_max: float = 0.62 if aiming_now else 0.95
-			cam["yaw"] = float(cam["yaw"]) + mm.relative.x * 0.0042 * sens_k
-			cam["pitch"] = clampf(float(cam["pitch"]) + mm.relative.y * 0.0028 * sens_k, p_min, p_max)
+			var mv_c: Vector2 = GState.aim.manual(mm.relative.x * 0.0042 * sens_k, mm.relative.y * 0.0028 * sens_k)
+			cam["yaw"] = float(cam["yaw"]) + mv_c.x
+			cam["pitch"] = clampf(float(cam["pitch"]) + mv_c.y, p_min, p_max)
 			cam["lookT"] = 1.6; cam["mouseT"] = 0.7; cam["fol"] = 0.0
 			if GState.ui != null: GState.ui.hide_hints()
 	elif event is InputEventMouseButton:

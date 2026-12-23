@@ -70,6 +70,10 @@ var light_mesh_inst: MeshInstance3D = null
 var _light_mesh: ArrayMesh = null
 var bullet_inst: MeshInstance3D = null
 var bullet_imm: ImmediateMesh = null
+var _holes: Array = []
+var _hole_i: int = 0
+var _hole_tex: ImageTexture = null
+var _mz_light: OmniLight3D = null
 var pts_add: MultiMeshInstance3D = null
 var pts_norm: MultiMeshInstance3D = null
 
@@ -1678,7 +1682,45 @@ func _sync_overlays() -> void:
 			l_q.append([p["x"], p["y"], p["size"] * 2.0, 0.0, 0.0, p["size"] * 2.0, Color(a, a * 0.6, a * 0.25, 1.0), false])
 	_fill_quad_mesh(_light_mesh, light_mesh_inst, l_q, 0.8)
 
+## clarão que ilumina o que está em volta da arma por um instante
+func muzzle_flash(x: float, h: float, y: float, own: bool) -> void:
+	if not own and GMath.dist(x, y, CAM["fx"], CAM["fz"]) > 260.0: return
+	if _mz_light == null:
+		_mz_light = OmniLight3D.new(); _mz_light.light_color = Color(1.0, 0.78, 0.42); _mz_light.omni_range = 34.0; _mz_light.shadow_enabled = false
+		_mz_light.light_volumetric_fog_energy = 0.0; add_child(_mz_light)
+	var g: float = GState.world.surf_h(x, y)
+	_mz_light.position = Vector3(x, g + h + 1.0, y); _mz_light.light_energy = 1.8 if own else 1.4; _mz_light.visible = true
+	if own:
+		var p: Dictionary = GState.part(x, y, GMath.rnd(-6.0, 6.0), GMath.rnd(-6.0, 6.0), 0.3, 0.9, "rgba(210,210,210,0.28)", "smoke")
+		p["h"] = h; p["vh"] = 9.0
+
+## furo de bala: decalque projetado na direção do tiro, então gruda na parede que aparece na tela
+func bullet_hole(p: Vector3, d: Vector3) -> void:
+	if camera == null or p.distance_to(camera.position) > 700.0: return
+	if _hole_tex == null:
+		var im := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+		for j in range(32):
+			for i in range(32):
+				var an: float = atan2(j - 15.5, i - 15.5)
+				var r: float = Vector2(i - 15.5, j - 15.5).length() / 15.5 * (1.0 + sin(an * 3.0 + 1.0) * 0.05 + sin(an * 7.0) * 0.035)
+				var c: float = lerpf(0.03, 0.42, smoothstep(0.32, 0.5, r))
+				im.set_pixel(i, j, Color(c, c * 0.95, c * 0.88, 1.0 if r < 0.4 else clampf((1.0 - r) * 1.3, 0.0, 1.0)))
+		_hole_tex = ImageTexture.create_from_image(im)
+	var q: Decal
+	if _holes.size() < 48:
+		q = Decal.new(); q.texture_albedo = _hole_tex; q.upper_fade = 0.02; q.lower_fade = 0.02; q.normal_fade = 0.0
+		q.distance_fade_enabled = true; q.distance_fade_begin = 350.0; q.distance_fade_length = 150.0
+		add_child(q); _holes.append(q)
+	else:
+		q = _holes[_hole_i]; _hole_i = (_hole_i + 1) % _holes.size()
+	var s: float = GMath.rnd(0.65, 0.95); q.size = Vector3(s, 9.0, s); q.visible = true
+	var b0 := Basis(Quaternion(Vector3.DOWN, d)) if d.y > -0.999 else Basis.IDENTITY
+	q.transform = Transform3D(b0 * Basis(Vector3.UP, randf() * TAU), p)
+
 func _sync_bullets() -> void:
+	if _mz_light != null and _mz_light.visible:
+		_mz_light.light_energy *= 0.55
+		if _mz_light.light_energy < 0.15: _mz_light.visible = false
 	bullet_imm.clear_surfaces()
 	var bullets: Array = GState.G["bullets"]
 	var wrld: Variant = GState.world
@@ -1690,9 +1732,9 @@ func _sync_bullets() -> void:
 	var k: int = 0
 	for b in bullets:
 		if b["rocket"] or k >= 399: continue
-		var gy: float = wrld.surf_h(b["x"], b["y"]) + 12.0
+		var gy: float = GState.combat.bullet_h(b, b["x"], b["y"]); var gs: float = float(b.get("sl", 0.0)) * Vector2(b["vx"], b["vy"]).length() * 0.022
 		bullet_imm.surface_add_vertex(Vector3(b["x"], gy, b["y"]))
-		bullet_imm.surface_add_vertex(Vector3(b["x"] - b["vx"] * 0.022, gy, b["y"] - b["vy"] * 0.022))
+		bullet_imm.surface_add_vertex(Vector3(b["x"] - b["vx"] * 0.022, gy - gs, b["y"] - b["vy"] * 0.022))
 		k += 1
 	bullet_imm.surface_end()
 
@@ -1726,7 +1768,7 @@ func _sync_particles() -> void:
 			mm_n.set_instance_custom_data(kn, Color(sz, 0, 0, 0)); kn += 1
 	for b in bullets:
 		if b["rocket"] and ka < 700:
-			var pos := Vector3(b["x"], 12.0 + wrld.surf_h(b["x"], b["y"]), b["y"])
+			var pos := Vector3(b["x"], GState.combat.bullet_h(b, b["x"], b["y"]), b["y"])
 			mm_a.set_instance_transform(ka, Transform3D(Basis.IDENTITY, pos))
 			mm_a.set_instance_color(ka, Color(1.0, 0.8, 0.4, 1.0))
 			mm_a.set_instance_custom_data(ka, Color(9.0, 0, 0, 0)); ka += 1

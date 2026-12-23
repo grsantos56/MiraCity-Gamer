@@ -63,6 +63,8 @@ var _pause_modal: Control = null
 var _pause_info: Label = null
 var _p_sound: Button = null
 var _p_gfx: Button = null
+var _p_aim: Button = null
+var _p_num: Button = null
 var _p_cam: Button = null
 var _p_job: Button = null
 var _p_new: Button = null
@@ -519,6 +521,15 @@ func _build_pause_modal() -> void:
 		GState.renderer.cycle_cam_mode()
 		_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label())
 	_p_cfg_box.add_child(_p_cam)
+
+	_p_aim = _make_btn("", false, 12)
+	_p_aim.pressed.connect(func():
+		GState.aim.level = (GState.aim.level + 1) % 3; GState.aim.release(); GState.aim.save_cfg(); _aim_labels())
+	_p_cfg_box.add_child(_p_aim)
+	_p_num = _make_btn("", false, 12)
+	_p_num.pressed.connect(func():
+		GState.aim.numbers = not GState.aim.numbers; GState.aim.save_cfg(); _aim_labels())
+	_p_cfg_box.add_child(_p_num)
 
 	_p_job = _make_btn("Encerrar bico atual", false, 12, Color("#ffa94d"))
 	_p_job.visible = false
@@ -1054,6 +1065,10 @@ func _select_pause_tab(tab: String) -> void:
 	elif tab == "prog": _show_progress()
 	elif tab == "stats": _show_stats()
 
+func _aim_labels() -> void:
+	_p_aim.text = "Ajuda na mira: " + str(MiradorAim.LABELS[GState.aim.level])
+	_p_num.text = "Números de dano: " + ("ligados" if GState.aim.numbers else "desligados")
+
 func toggle_pause() -> void:
 	if GState.G["mode"] != "play": return
 	if _pause_modal.visible:
@@ -1063,7 +1078,7 @@ func toggle_pause() -> void:
 	_pause_info.text = "História %d/%d · %.1f%% · %s" % [P["mainD"], P["mainN"], P["pct"] * 100.0, GMath.fmt_money(GState.G["money"])]
 	_p_job.visible = GState.missions.M != null and GState.missions.M["def"].has("job")
 	_p_sound.text = "Som: " + ("ligado" if GState.audio.AU["on"] else "desligado")
-	_p_gfx.text = GState.renderer.gfx_label()
+	_p_gfx.text = GState.renderer.gfx_label(); _aim_labels()
 	_p_cam.text = "Câmera (V): " + GState.renderer.cam_mode_label()
 	_p_new.text = "Novo jogo (apagar progresso)"; _new_confirm = false
 	_select_pause_tab("cfg")
@@ -1172,6 +1187,7 @@ func _show_help() -> void:
 	_p_extra.add_child(sec2)
 	var tips: Array = [
 		["Carrinhos de Lanche (L)", "Espalhados perto de casa, hospital, delegacia, oficinas e praças. Por R$ 15 você recupera +45 de vida e enche o fôlego."],
+		["Mirar na cabeça", "Segure o botão direito: a mira encosta no peito do inimigo. Puxe o mouse para cima para soltar e subir até a cabeça, que causa muito mais dano. A ajuda na mira muda em Configurações."],
 		["Fôlego", "A barra verde-água abaixo da vida esgota ao correr com Shift. Se zerar, descanse um pouco ou ande devagar para recuperar."],
 		["História e Bicos", "Letras grandes no mapa são missões da história (5 atos). Letras menores são bicos com 100 níveis cada."],
 		["Polícia (Estrelas)", "Fique fora da visão das viaturas até as estrelas sumirem ou passe na Pintura (P) para limpar o nível de procurado."],
