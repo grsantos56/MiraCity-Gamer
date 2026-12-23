@@ -80,6 +80,7 @@ var _map_modal: Control = null
 var _map_info: Label = null
 var _map_clear: Button = null
 var _map_legend: PanelContainer = null
+var _map_district_list: VBoxContainer = null
 var _map_poi_list: VBoxContainer = null
 
 var _radio_modal: Control = null
@@ -655,6 +656,14 @@ func _build_map_modal() -> void:
 		var sl := Label.new(); sl.text = sw[1]; sl.add_theme_font_size_override("font_size", 12); sl.add_theme_color_override("font_color", Color(1, 1, 1, 0.88))
 		sh.add_child(cr); sh.add_child(sl); leg_v.add_child(sh)
 
+	var lh_d := Label.new(); lh_d.text = "BAIRROS DE MIRADOR"
+	lh_d.add_theme_font_size_override("font_size", 12); lh_d.add_theme_color_override("font_color", COL_SUN)
+	leg_v.add_child(lh_d)
+
+	_map_district_list = VBoxContainer.new()
+	_map_district_list.add_theme_constant_override("separation", 4)
+	leg_v.add_child(_map_district_list)
+
 	var lh2 := Label.new(); lh2.text = "PONTOS DE MIRADOR (clique p/ ir)"
 	lh2.add_theme_font_size_override("font_size", 12); lh2.add_theme_color_override("font_color", COL_SEA)
 	leg_v.add_child(lh2)
@@ -1006,6 +1015,26 @@ func map_is_open() -> bool:
 
 func _populate_map_legend() -> void:
 	if _map_poi_list == null or full_map == null: return
+	if _map_district_list != null:
+		_clear_box(_map_district_list)
+		for d in MiradorWorld.DISTRICTS:
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			var dcol := Color(str(d["color"]))
+			var d_ref: Dictionary = d
+			var b_view := _make_btn("●  " + str(d["name"]), false, 9, dcol)
+			b_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_view.custom_minimum_size = Vector2(0, 30)
+			b_view.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b_view.add_theme_font_size_override("font_size", 12)
+			b_view.pressed.connect(func(): full_map.focus_district(d_ref))
+			row.add_child(b_view)
+			var b_go := _make_btn("GPS", false, 9, Color("#c77dff"))
+			b_go.custom_minimum_size = Vector2(46, 30)
+			b_go.add_theme_font_size_override("font_size", 11)
+			b_go.pressed.connect(func(): full_map.route_to_district(d_ref))
+			row.add_child(b_go)
+			_map_district_list.add_child(row)
 	_clear_box(_map_poi_list)
 	var seen: Dictionary = {}
 	for poi in full_map.get_city_pois():
