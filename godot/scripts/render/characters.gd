@@ -5,7 +5,7 @@ extends RefCounted
 
 const REG: Dictionary = {"face": 0, "hair": 1, "torso": 2, "uarm": 3, "farm": 4, "hand": 5, "pants": 6, "shin": 7, "shoe": 8, "cap": 9, "lhair": 10, "eye": 11, "badge": 12, "belt": 13, "brow": 14}
 const UPPER: Array = ["Spine", "Spine1", "Spine2", "Neck", "Head", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"]
-const RIG_H: Dictionary = {"kayo": 18.4, "gabis": 18.3, "isaleo": 17.8, "policial": 17.0, "kaua": 18.2}
+const RIG_H: Dictionary = {"kayo": 18.4, "gabis": 18.3, "isaleo": 17.8, "policial": 17.0, "kaua": 18.2, "kaio": 18.4}
 const C_SKINS: Array = ["#f1c9a5", "#e0ac83", "#c68a5e", "#a86b45", "#8a5434", "#6b3e26", "#4f2c1c"]
 const C_HAIR: Array = ["#1a1410", "#2b1d14", "#3d2817", "#5a3a1e", "#7a5230", "#b08a5a", "#8f8f8f", "#d8d0c0"]
 const C_SHIRT: Array = ["#e8e8e8", "#f5f5f5", "#2f6fd6", "#d64545", "#2f9e5a", "#f0c419", "#ff7f2a", "#7a4fd6", "#1fb5b5", "#f06aa8", "#3c3c3c", "#8b5a2b", "#9fc9ff", "#c7e86a", "#ffb3c1", "#0f4c81"]
@@ -58,6 +58,7 @@ func init_chars() -> void:
 	rig_setup(CHR, D, 10.0)
 	CHR["key"] = null
 	CHR["ready"] = true
+	if GData.RIGD.has("kaio"): get_rig("kaio") # pronto na abertura, para não engasgar quando ele aparecer
 
 func _decode_pos(b64: String, n: int, div: float) -> PackedVector3Array:
 	var raw: PackedByteArray = Marshalls.base64_to_raw(b64)
@@ -363,7 +364,9 @@ func get_rig(key: String) -> Dictionary:
 	if img != null:
 		img.generate_mipmaps()
 		tex = ImageTexture.create_from_image(img)
-		ntex = GData.make_normal_tex_from_image(img, 0.95, 256, false)
+		var nimg: Image = GData.decode_data_url_image(D["ntex"]) if D.has("ntex") else null # relevo próprio do modelo
+		if nimg != null: nimg.generate_mipmaps(true); ntex = ImageTexture.create_from_image(nimg)
+		else: ntex = GData.make_normal_tex_from_image(img, 0.95, 256, false)
 		rtex = GData.make_roughness_tex_from_image(img, 0.34, 0.92, true, 256)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = tex
@@ -409,6 +412,11 @@ func rig_for(p: Dictionary) -> Variant:
 		for q in peds:
 			if q.get("_rig", null) == "gabis" and q["alive"]: has_gabis = true; break
 		if not has_gabis: k = "gabis"
+	if k == null and p["pk"] == "civ" and randf() < 0.5:
+		var has_kaio: bool = false
+		for q in peds:
+			if q.get("_rig", null) == "kaio" and q["alive"]: has_kaio = true; break
+		if not has_kaio: k = "kaio"
 	if k != null and not GData.RIGD.has(k): k = null
 	p["_rig"] = k
 	return k

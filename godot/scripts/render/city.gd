@@ -32,10 +32,13 @@ func setup() -> bool:
 		if f == null: return false
 		var n: int = f.get_32()
 		_idx[t[0]] = JSON.parse_string(f.get_buffer(n).get_string_from_utf8()); _base[t[0]] = 4 + n
+	if FileAccess.file_exists(DIR + "city_objs.pack"): # onde está cada objeto de rua dentro das malhas
+		var f := FileAccess.open(DIR + "city_objs.pack", FileAccess.READ); var n: int = f.get_32()
+		_idx["o"] = JSON.parse_string(f.get_buffer(n).get_string_from_utf8()); _base["o"] = 4 + n
 	var par := Image.create_from_data(20, 256, false, Image.FORMAT_RGBAF, FileAccess.get_file_as_bytes(DIR + "surfaces.pack"))
 	var tp := {"tex_p": ImageTexture.create_from_image(par)}
 	for q in ["a", "n", "d", "m"]: tp["tex_" + q] = load(DIR + "tex_" + q + ".res")
-	for k in ["opaco", "copia", "folha", "folha_copia", "vidro", "brilho"]:
+	for k in ["opaco", "copia", "folha", "folha_copia", "vidro", "brilho", "solto", "folha_solta"]:
 		var m := ShaderMaterial.new(); m.shader = load("res://shaders/city_" + k + ".gdshader")
 		for q in tp: m.set_shader_parameter(q, tp[q])
 		mats[k] = m
@@ -56,7 +59,11 @@ func _read(t: String, nome: String) -> Dictionary:
 	var h: Dictionary = JSON.parse_string(b.slice(4, 4 + L).get_string_from_utf8())
 	var o: int = 4 + L
 	var r := {"nome": nome, "meshes": {}}
-	for s in h["s"]: r["meshes"][s["g"]] = _surface(b, o, s)
+	var oe: Variant = _idx.get("o", {}).get(nome, null)
+	if oe != null:
+		var fo := FileAccess.open(DIR + "city_objs.pack", FileAccess.READ); fo.seek(int(_base["o"]) + int(oe[0])); var to: int = fo.get_32()
+		r["obj"] = JSON.parse_string(fo.get_buffer(int(oe[1]) - 4).decompress(to, FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()); r["part"] = {}
+	for s in h["s"]: r["meshes"][s["g"]] = _surface(b, o, s, r["obj"]["s"].get(s["g"], []) if oe != null else [], r.get("part", {}))
 	if h.has("sol"): r["sol"] = b.slice(o + int(h["sol"][0]), o + int(h["sol"][0]) + int(h["sol"][1]) * 4).to_float32_array()
 	if h.has("i"):
 		var w: Dictionary = h["i"][1]; var tot: int = 0
@@ -67,7 +74,8 @@ func _read(t: String, nome: String) -> Dictionary:
 		r["inst"] = d
 	return r
 
-func _surface(b: PackedByteArray, o: int, s: Dictionary) -> ArrayMesh:
+## solta: trechos [objeto, vértice, quantos, índice, quantos] guardados à parte para o objeto poder quebrar
+func _surface(b: PackedByteArray, o: int, s: Dictionary, solta: Array, part: Dictionary) -> ArrayMesh:
 	var n: int = int(s["n"]); var m: int = int(s["m"]); var k: float = 1.0 / float(s["k"])
 	var px: int = o + int(s["p"][0]); var py: int = o + int(s["p"][1]); var pz: int = o + int(s["p"][2])
 	var x: int = int(s["b"][0]); var y: int = int(s["b"][1]); var z: int = int(s["b"][2])
@@ -83,6 +91,13 @@ func _surface(b: PackedByteArray, o: int, s: Dictionary) -> ArrayMesh:
 	A[Mesh.ARRAY_CUSTOM0] = b.slice(o + int(s["a"]), o + int(s["a"]) + n * 4)
 	A[Mesh.ARRAY_CUSTOM1] = b.slice(o + int(s["c"]), o + int(s["c"]) + n * 4)
 	if s.has("u"): A[Mesh.ARRAY_TEX_UV] = b.slice(o + int(s["u"]), o + int(s["u"]) + n * 8).to_vector2_array()
+	for q in solta:
+		var v0: int = int(q[1]); var v1: int = v0 + int(q[2]); var J := I.slice(int(q[3]), int(q[3]) + int(q[4]))
+		for i in J.size(): J[i] -= v0
+		var d := {"g": s["g"], "at": v0, "v": V.slice(v0, v1), "i": J, "a": A[Mesh.ARRAY_CUSTOM0].slice(v0 * 4, v1 * 4), "c": A[Mesh.ARRAY_CUSTOM1].slice(v0 * 4, v1 * 4)}
+		if s.has("u"): d["u"] = A[Mesh.ARRAY_TEX_UV].slice(v0, v1)
+		if not part.has(int(q[0])): part[int(q[0])] = []
+		part[int(q[0])].append(d)
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A, [], {}, (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	return am
@@ -118,9 +133,10 @@ func _apply(r: Dictionary, chunks: Dictionary, cache: Dictionary) -> void:
 	var near: bool = nome[0] == "n"; var key: String = "cn" if near else "cf"
 	if ch.has(key): return
 	ch[key] = _node_of(r, ch); ch["node"].add_child(ch[key])
+	var own: Array = GState.breaks.attach(k, ch, near, r["obj"], r["part"], r["meshes"]) if r.has("obj") else []
 	if near:
 		ch["inst"] = r.get("inst", {}); ch["cn"].visible = false
-		if r.has("sol"): GState.collision.set_block(k, r["sol"])
+		if r.has("sol"): GState.collision.set_block(k, r["sol"], own)
 
 static func chunk_dist(ch: Dictionary, x: float, z: float) -> float:
 	var a: float = float(ch["cx"]) * GMath.CHP; var b: float = float(ch["cy"]) * GMath.CHP
@@ -147,7 +163,7 @@ func pump(chunks: Dictionary, cache: Dictionary, fx: float, fz: float, lv: int, 
 		if ch.has("cf"): ch["cf"].visible = not show_n
 		if show_n: on.append(k)
 		elif ch.has("cn") and d > KEEP + 260.0:
-			ch["cn"].queue_free(); ch.erase("cn"); ch.erase("inst"); GState.collision.set_block(k, null)
+			ch["cn"].queue_free(); ch.erase("cn"); ch.erase("inst"); GState.breaks.detach(ch, true); GState.collision.set_block(k, null)
 	want.sort_custom(func(a, b): return a[0] < b[0])
 	for w in want:
 		if _jobs.size() >= (12 if tudo else 2): break
@@ -238,7 +254,7 @@ func sync_signals(wrld: Variant, fx: float, fz: float) -> void:
 		if absf(o["x"] - fx) > 920.0 or absf(o["y"] - fz) > 920.0: continue
 		var st: String = wrld.light_color(wrld.RG["nodes"][o["node"]], o["grp"])
 		if not n.has(st): st = "red"
-		if n[st] >= 64: continue
+		if n[st] >= 64 or o.get("off", false): continue
 		_sig[st].multimesh.set_instance_transform(n[st], o["pose"]); n[st] += 1
 	for st in n: _sig[st].multimesh.visible_instance_count = n[st]
 

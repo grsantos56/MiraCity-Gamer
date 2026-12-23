@@ -253,7 +253,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	_build_props()
 	for o in GState.world.decor:
 		if o["type"] == "lamp":
-			var lp := {"x": o["x"], "y": o["y"], "h": 45.5}
+			var lp := {"x": o["x"], "y": o["y"], "h": 45.5, "px": o["x"], "py": o["y"]}
 			if city_on: # poste com braço: a luz fica sobre a pista
 				var rd: Variant = GState.world.nearest_road(o["x"], o["y"], 300.0)
 				var dv := Vector2(rd["x"] - o["x"], rd["y"] - o["y"]).normalized() if rd != null else Vector2.RIGHT
@@ -484,7 +484,7 @@ func ensure_chunks(force: bool) -> void:
 			var d: int = absi(int(ch["cx"]) - cx) + absi(int(ch["cy"]) - cy)
 			if d > far_d: far_d = d; far_k = int(k)
 		if far_k == -1: break
-		_chunk_cache[far_k]["node"].queue_free()
+		_chunk_cache[far_k]["node"].queue_free(); GState.breaks.detach(_chunk_cache[far_k], true); GState.breaks.detach(_chunk_cache[far_k], false)
 		_chunk_cache.erase(far_k)
 
 ## um passo da preparação do bairro inicial; devolve quanto falta
@@ -868,7 +868,7 @@ func _sync_night_lights() -> void:
 		bd.resize(cnt); bd.fill(1e15)
 		for i in range(lamps.size()):
 			var l: Dictionary = lamps[i]; var d: float = GMath.dist2(l["x"], l["y"], fx, fz)
-			if d > 680.0 * 680.0: continue
+			if d > 680.0 * 680.0 or l.get("off", false): continue
 			if d < bd[cnt - 1]:
 				var k: int = cnt - 1
 				while k > 0 and d < bd[k - 1]:
