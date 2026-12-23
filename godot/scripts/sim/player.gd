@@ -11,9 +11,74 @@ func cycle_weapon() -> void:
 			owned.append(w)
 	var i: int = owned.find(pl["weapon"])
 	pl["weapon"] = owned[(i + 1) % owned.size()]
+	pl["zoomLvl"] = 0
+	if pl["weapon"] == "fists":
+		pl["aiming"] = false
+		GState.input_mgr.IN["aim"] = false
 	var suffix: String = "" if pl["weapon"] == "fists" else (" · " + str(int(pl["ammo"].get(pl["weapon"], 0))) + " balas")
 	GState.ui.toast(GState.WEAPONS[pl["weapon"]]["name"] + suffix, 1.4)
 	GState.audio.sfx("click", 0.0, 0.0, 1.0)
+
+func weapon_zoom_fovs(w_key: String) -> Array:
+	var w: Dictionary = GState.WEAPONS.get(w_key, {})
+	var zf: Variant = w.get("zoomFovs", [])
+	return zf if zf is Array else []
+
+func step_weapon_zoom(delta: int, wrap: bool = false) -> void:
+	var pl: Dictionary = GState.G["player"]
+	if pl == null or not bool(pl.get("aiming", false)):
+		return
+	var zf: Array = weapon_zoom_fovs(str(pl["weapon"]))
+	if zf.size() <= 1:
+		return
+	var cur: int = int(pl.get("zoomLvl", 0))
+	var nxt: int = ((cur + delta) % zf.size() + zf.size()) % zf.size() if wrap else clampi(cur + delta, 0, zf.size() - 1)
+	if nxt != cur:
+		pl["zoomLvl"] = nxt
+		GState.audio.sfx("click", 0.0, 0.0, 0.5)
+
+func weapon_aim_fov(pl: Dictionary) -> float:
+	var w: Dictionary = GState.WEAPONS.get(str(pl["weapon"]), {})
+	var zf: Array = weapon_zoom_fovs(str(pl["weapon"]))
+	if not zf.is_empty():
+		var idx: int = clampi(int(pl.get("zoomLvl", 0)), 0, zf.size() - 1)
+		return float(zf[idx])
+	return float(w.get("aimFov", 42.0))
+
+func weapon_zoom_label(pl: Dictionary) -> String:
+	var w: Dictionary = GState.WEAPONS.get(str(pl["weapon"]), {})
+	var zl: Variant = w.get("zoomLabels", [])
+	if zl is Array and not zl.is_empty():
+		return str(zl[clampi(int(pl.get("zoomLvl", 0)), 0, zl.size() - 1)])
+	return ""
+
+func find_reticle_target(pl: Dictionary, yaw: float, range_v: float) -> Variant:
+	var G: Dictionary = GState.G
+	var best: Variant = null
+	var best_d: float = range_v
+	var cone: float = 0.055 if str(pl["weapon"]) == "sniper" else 0.09
+	for p in G["peds"]:
+		if not p["alive"] or p == pl or p["car"] != null: continue
+		var d: float = GMath.dist(pl["x"], pl["y"], p["x"], p["y"])
+		if d > best_d or d < 8.0: continue
+		var ad: float = absf(GMath.ang_diff(atan2(p["y"] - pl["y"], p["x"] - pl["x"]), yaw))
+		if ad <= cone and GState.collision.los(pl["x"], pl["y"], p["x"], p["y"]):
+			best_d = d; best = {"x": p["x"], "y": p["y"], "e": p, "d": d}
+	for c in G["cars"]:
+		if c["dead"] or c == pl["car"]: continue
+		var d: float = GMath.dist(pl["x"], pl["y"], c["x"], c["y"])
+		if d > best_d or d < 12.0: continue
+		var ad: float = absf(GMath.ang_diff(atan2(c["y"] - pl["y"], c["x"] - pl["x"]), yaw))
+		if ad <= cone * 1.35 and GState.collision.los(pl["x"], pl["y"], c["x"], c["y"]):
+			best_d = d; best = {"x": c["x"], "y": c["y"], "e": c, "d": d}
+	if G["heli"] != null:
+		var h: Dictionary = G["heli"]
+		var d: float = GMath.dist(pl["x"], pl["y"], h["x"], h["y"])
+		if d <= best_d and d >= 15.0:
+			var ad: float = absf(GMath.ang_diff(atan2(h["y"] - pl["y"], h["x"] - pl["x"]), yaw))
+			if ad <= cone * 1.4 and GState.collision.los(pl["x"], pl["y"], h["x"], h["y"]):
+				best_d = d; best = {"x": h["x"], "y": h["y"], "e": h, "d": d}
+	return best
 
 func find_target(x: float, y: float, facing: float, range_v: float, wide: bool) -> Variant:
 	var G: Dictionary = GState.G
@@ -66,16 +131,19 @@ func player_fire() -> void:
 		GState.ui.toast("Sem munição!", 1.2)
 		pl["weapon"] = alt; pl["fireCd"] = 0.3; return
 	var yaw: float = GState.renderer.CAM["yaw"]
-	var tgt: Variant = find_target(pl["x"], pl["y"], yaw, w["range"], false)
+	var is_aiming: bool = bool(pl.get("aiming", false))
+	var tgt: Variant = find_reticle_target(pl, yaw, w["range"]) if is_aiming else find_target(pl["x"], pl["y"], yaw, w["range"], false)
 	var ang: float = atan2(tgt["y"] - pl["y"], tgt["x"] - pl["x"]) if tgt != null else yaw
 	if tgt != null:
 		G["aimAt"] = tgt["e"]; G["aimT"] = 0.35
 	pl["a"] = ang; pl["aimT"] = 0.45
-	GState.combat.fire_bullet(pl, pl["x"] + cos(ang) * 14.0, pl["y"] + sin(ang) * 14.0, ang, w)
+	var eff_spread: float = float(w.get("spread", 0.0)) * (float(w.get("aimSpread", 0.45)) if is_aiming else 1.0)
+	GState.combat.fire_bullet(pl, pl["x"] + cos(ang) * 14.0, pl["y"] + sin(ang) * 14.0, ang, w, eff_spread)
 	pl["ammo"][pl["weapon"]] -= 1
 	pl["fireCd"] = w["rate"]
+	pl["recoil"] = minf(1.0, float(pl.get("recoil", 0.0)) + (0.65 if is_aiming else 0.85))
 	var shake_v: float = 5.0 if w.get("rocket", 0) else (4.0 if (pl["weapon"] == "shotgun" or pl["weapon"] == "sniper") else 1.2)
-	G["cam"]["shake"] = maxf(G["cam"]["shake"], shake_v)
+	G["cam"]["shake"] = maxf(G["cam"]["shake"], shake_v * (0.55 if is_aiming else 1.0))
 
 func drive_by() -> void:
 	var G: Dictionary = GState.G
@@ -448,15 +516,19 @@ func update_player(dt: float) -> void:
 	var G: Dictionary = GState.G
 	var pl: Dictionary = G["player"]
 	pl["fireCd"] -= dt; pl["aimT"] -= dt
+	pl["recoil"] = maxf(0.0, float(pl.get("recoil", 0.0)) - dt * 5.0)
 	var c: Variant = pl["car"]
 	if not pl["alive"] or G["deadT"] > 0.0 or G["freeze"] or GState.ui.dialog_open:
 		_clear_car_anim(pl)
+		pl["aiming"] = false; pl["aimTarget"] = null
 		pl["vx"] = 0.0; pl["vy"] = 0.0
 		if c != null: c["throttle"] = 0.0; c["steer"] = 0.0; c["hb"] = true
 		return
 	if _tick_car_anim(pl, dt):
+		pl["aiming"] = false; pl["aimTarget"] = null
 		return
 	if pl["down"] > 0.0 and c == null:
+		pl["aiming"] = false; pl["aimTarget"] = null
 		pl["vx"] = 0.0; pl["vy"] = 0.0; return
 	if c == null and not pl["rag"] and GState.world.solid_at(pl["x"], pl["y"]):
 		pl["stuckT"] = float(pl.get("stuckT", 0.0)) + dt
@@ -470,6 +542,8 @@ func update_player(dt: float) -> void:
 	var in_d: Dictionary = inp.IN
 	var mv: Dictionary = inp.move_vec()
 	if c != null:
+		pl["aiming"] = false; pl["aimTarget"] = null; pl["zoomLvl"] = 0
+		in_d["aim"] = false
 		if mv["kb"]:
 			var k: Dictionary = in_d["keys"]
 			c["throttle"] = 1.0 if k.get("u", false) else (-1.0 if k.get("d", false) else 0.0)
@@ -488,9 +562,15 @@ func update_player(dt: float) -> void:
 		if bool(in_d["fire"]): drive_by()
 		G["stats"]["dist"] += c["speed"] * dt
 	else:
+		var has_gun: bool = pl["weapon"] != "fists" and int(pl["ammo"].get(pl["weapon"], 0)) > 0
+		var is_aiming: bool = has_gun and bool(in_d.get("aim", false))
+		pl["aiming"] = is_aiming
+		if not is_aiming:
+			pl["zoomLvl"] = 0
+			pl["aimTarget"] = null
 		var stam: float = float(pl.get("stam", 100.0))
 		var tired: bool = bool(pl.get("stamTired", false))
-		var want_sprint: bool = bool(in_d["alt"]) and mv["m"] > 0.15
+		var want_sprint: bool = bool(in_d["alt"]) and mv["m"] > 0.15 and not is_aiming
 		var sprinting: bool = want_sprint and not tired and stam > 0.0
 		if sprinting:
 			stam = maxf(0.0, stam - 24.0 * dt)
@@ -504,18 +584,23 @@ func update_player(dt: float) -> void:
 		pl["stam"] = stam
 		pl["stamTired"] = tired
 
-		var sp: float = (148.0 if sprinting else 98.0) * GState.FOOT_K
+		var sp: float = (62.0 if is_aiming else (148.0 if sprinting else 98.0)) * GState.FOOT_K
 		var CAM: Dictionary = GState.renderer.CAM
 		var cy: float = cos(CAM["yaw"]); var sy: float = sin(CAM["yaw"])
 		var fwd: float = -mv["y"]; var side: float = mv["x"]
 		var wx: float = cy * fwd - sy * side
 		var wy: float = sy * fwd + cy * side
 		pl["vx"] = wx * sp; pl["vy"] = wy * sp
-		if mv["m"] > 0.1 and pl["aimT"] <= 0.0 and pl["atk"] == null:
+		if is_aiming:
+			pl["a"] += GMath.ang_diff(float(CAM["yaw"]), float(pl["a"])) * minf(1.0, dt * 18.0)
+			pl["aimT"] = maxf(float(pl["aimT"]), 0.25)
+			var w_cur: Dictionary = GState.WEAPONS[pl["weapon"]]
+			pl["aimTarget"] = find_reticle_target(pl, float(CAM["yaw"]), float(w_cur["range"]))
+		elif mv["m"] > 0.1 and pl["aimT"] <= 0.0 and pl["atk"] == null:
 			pl["a"] = atan2(wy, wx)
 		elif pl["atk"] == null and pl["foe"] != null and pl["weapon"] == "fists" and GMath.dist(pl["x"], pl["y"], pl["foe"]["x"], pl["foe"]["y"]) < 45.0:
 			pl["a"] += GMath.ang_diff(atan2(pl["foe"]["y"] - pl["y"], pl["foe"]["x"] - pl["x"]), pl["a"]) * minf(1.0, dt * 8.0)
-		if mv["m"] > 0.3 and CAM["lookT"] <= 0.0 and CAM.get("focus", null) == null and fwd > 0.2:
+		if not is_aiming and mv["m"] > 0.3 and CAM["lookT"] <= 0.0 and CAM.get("focus", null) == null and fwd > 0.2:
 			CAM["yaw"] += GMath.ang_diff(pl["a"], CAM["yaw"]) * dt * 1.1 * mv["m"]
 		pl["run"] = sprinting
 		if bool(in_d["fire"]) and pl["weapon"] == "fists" and pl["fireCd"] > 0.0 and pl["fireCd"] < 0.25:
