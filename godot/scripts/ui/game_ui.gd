@@ -1002,7 +1002,7 @@ func _populate_map_legend() -> void:
 		var px: float = float(poi["x"]); var py: float = float(poi["y"])
 		b.pressed.connect(func(): full_map.focus_and_route(px, py, nm))
 		_map_poi_list.add_child(b)
-	# Atalho para a Máquina de Lanches mais próxima
+	# Atalho para o Carrinho de Lanche mais próximo
 	var vms: Array = GState.G.get("vending", [])
 	if not vms.is_empty():
 		var pl: Dictionary = GState.G["player"]
@@ -1011,7 +1011,7 @@ func _populate_map_legend() -> void:
 		for vm in vms:
 			var d: float = GMath.dist2(float(f["x"]), float(f["y"]), float(vm["x"]), float(vm["y"]))
 			if d < bd: bd = d; best_v = vm
-		var bv := _make_btn("[L]  Máquina de Lanches (+próxima)", false, 9, Color("#ff922b"))
+		var bv := _make_btn("[L]  Carrinho de Lanche (+próximo)", false, 9, Color("#ff922b"))
 		bv.custom_minimum_size = Vector2(0, 32)
 		bv.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		bv.add_theme_font_size_override("font_size", 12)
@@ -1131,7 +1131,7 @@ func _show_help() -> void:
 		["Clique Esq. / Espaço", "Atirar ou socar (dentro do carro atira pela janela)."],
 		["Botão Direito", "Segure com arma a pé para MIRAR (sobre o ombro / luneta). Sem arma ou no carro, foca a câmera."],
 		["Scroll / Z", "Mirando: ajusta o ZOOM da mira (Fuzil, Sniper 4x/8x/12x e RPG). Fora da mira: zoom da câmera."],
-		["E / F / Enter", "Entrar ou sair de veículos · Comprar lanche na Máquina de Comida (R$ 15 → +45 vida e fôlego)."],
+		["E / F / Enter", "Entrar ou sair de veículos · Comprar lanche no Carrinho de Lanche (R$ 15 → +45 vida e fôlego)."],
 		["L", "Ligar ou desligar o farol dianteiro do carro."],
 		["H", "Buzinar (pedestres à frente abrem caminho)."],
 		["K", "No carro de som: manter ou desligar o rádio tocando fora ao sair."],
@@ -1163,7 +1163,7 @@ func _show_help() -> void:
 	sec2.add_theme_font_size_override("font_size", 13); sec2.add_theme_color_override("font_color", COL_SEA)
 	_p_extra.add_child(sec2)
 	var tips: Array = [
-		["Máquinas de Lanches (L)", "Espalhadas perto de casa, hospital, delegacia, oficinas e praças. Por R$ 15 você recupera +45 de vida e enche o fôlego."],
+		["Carrinhos de Lanche (L)", "Espalhados perto de casa, hospital, delegacia, oficinas e praças. Por R$ 15 você recupera +45 de vida e enche o fôlego."],
 		["Fôlego", "A barra verde-água abaixo da vida esgota ao correr com Shift. Se zerar, descanse um pouco ou ande devagar para recuperar."],
 		["História e Bicos", "Letras grandes no mapa são missões da história (5 atos). Letras menores são bicos com 100 níveis cada."],
 		["Polícia (Estrelas)", "Fique fora da visão das viaturas até as estrelas sumirem ou passe na Pintura (P) para limpar o nível de procurado."],
@@ -1218,6 +1218,9 @@ func update_ui(dt: float) -> void:
 	if hud != null: hud.queue_redraw()
 	_update_buttons()
 
+func _key(t: String, k: String) -> String:
+	return t if OS.has_feature("mobile") else t + "\n[" + k + "]"
+
 func _update_buttons() -> void:
 	var pl: Variant = GState.G["player"]
 	if pl == null: return
@@ -1225,9 +1228,10 @@ func _update_buttons() -> void:
 	var st: String = str(in_car) + "|" + str(pl["weapon"])
 	if st == _last_btn_state: return
 	_last_btn_state = st
-	_btn_enter.text = "SAIR" if in_car else "ENTRAR"
-	_btn_alt.text = "FREIO" if in_car else "CORRER"
+	_btn_enter.text = _key("SAIR" if in_car else "ENTRAR", "E")
+	_btn_alt.text = _key("FREIO" if in_car else "CORRER", "Shift")
 	_btn_radio.visible = GState.audio.can_control_radio()
-	_btn_fire.text = "SOCAR" if (pl["weapon"] == "fists" and not in_car) else "ATIRAR"
+	_btn_fire.text = _key("SOCAR" if (pl["weapon"] == "fists" and not in_car) else "ATIRAR", "Clique")
+	_btn_radio.text = _key("RÁDIO", "R")
 	var wnames: Dictionary = {"fists": "PUNHO", "pistol": "PISTOLA", "smg": "SMG", "shotgun": "ESCOPETA", "rifle": "FUZIL", "sniper": "PRECISÃO", "rpg": "RPG"}
-	_btn_weap.text = str(wnames.get(pl["weapon"], "ARMA"))
+	_btn_weap.text = _key(str(wnames.get(pl["weapon"], "ARMA")), "Q")

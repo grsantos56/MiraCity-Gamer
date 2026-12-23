@@ -83,9 +83,9 @@ func get_city_pois() -> Array:
 		if main_park != null and GMath.dist(float(pk["cx"]), float(pk["cy"]), float(main_park["x"]), float(main_park["y"])) < 120.0:
 			continue
 		out.append({"key": "extra_park", "letter": "P", "color": "#51cf66", "name": str(pk["name"]), "x": float(pk["cx"]), "y": float(pk["cy"]), "major": false})
-	# Máquinas de lanches
+	# Carrinhos de lanche
 	for vm in GState.G.get("vending", []):
-		out.append({"key": "vending", "letter": "L", "color": "#ff922b", "name": str(vm.get("name", "Máquina de Lanches")), "x": float(vm["x"]), "y": float(vm["y"]), "major": false})
+		out.append({"key": "vending", "letter": "L", "color": "#ff922b", "name": str(vm.get("name", "Carrinho de Lanche")), "x": float(vm["x"]), "y": float(vm["y"]), "major": false})
 	return out
 
 func fmt_dist(u: float) -> String:
