@@ -46,6 +46,7 @@ var lamps: Array = []
 var lamp_pl: Array = []
 var hl_spot: SpotLight3D = null
 var lamp_glow_mm: MultiMeshInstance3D = null
+var _landmark_lights: Array = []
 
 var tl_mats: Dictionary = {}
 var trees_3d_on: bool = false
@@ -255,6 +256,7 @@ func init_3d(vignette_layer: CanvasLayer) -> void:
 	_build_water()
 	_build_bridge_meshes()
 	_build_props()
+	_build_custom_landmarks()
 	for o in GState.world.decor:
 		if o["type"] == "lamp":
 			var lp := {"x": o["x"], "y": o["y"], "h": 45.5, "px": o["x"], "py": o["y"]}
@@ -719,6 +721,25 @@ func _build_props() -> void:
 		mi.scale = Vector3.ONE * float(p["len"])
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(mi)
+
+func _build_custom_landmarks() -> void:
+	_landmark_lights.clear()
+	var wrld: Variant = GState.world
+	var mb: Variant = GState.mesh_builder
+	for p in wrld.PROPS:
+		if str(p.get("k", "")) != "supermercado_pais_filhos":
+			continue
+		var sm: Node3D = mb.make_supermercado_pais_filhos()
+		# Posiciona o piso da varanda 1 degrau acima da calçada na esquina (2512m, 1469m); o embasamento desce sob o declive
+		var h_fl: float = wrld.ground_h(float(p.get("fl_x", p["x"])), float(p.get("fl_y", p["y"])))
+		var y_floor: float = h_fl + 2.8
+		sm.position = Vector3(float(p["x"]), y_floor, float(p["y"]))
+		sm.rotation.y = float(p["rot_y"])
+		add_child(sm)
+		for ln in ["Luz1", "Luz2"]:
+			var lnode: Variant = sm.get_node_or_null(ln)
+			if lnode != null:
+				_landmark_lights.append([lnode, 0.28 if ln == "Luz1" else 0.0, 2.0 if ln == "Luz1" else 1.5])
 
 func _build_signs() -> void:
 	const COLS: Dictionary = {
@@ -1380,6 +1401,7 @@ func update_env(dt: float) -> void:
 	bld_mat.set_shader_parameter("emissive_strength", n * 0.85)
 	city.set_night(n)
 	for vm in GState.G["vending"]: vm["node"].get_node("Luz").light_energy = n * 1.6
+	for ll in _landmark_lights: ll[0].light_energy = lerpf(float(ll[1]), float(ll[2]), n)
 	env.glow_intensity = lerpf(0.36, 0.72, n)
 	env.glow_hdr_threshold = lerpf(1.08, 0.62, n)
 	vignette_mat.set_shader_parameter("darkness", lerpf(0.3, 0.22, n))
@@ -1767,11 +1789,17 @@ func _sync_particles() -> void:
 			mm_n.set_instance_color(kn, Color(col.r, col.g, col.b, al))
 			mm_n.set_instance_custom_data(kn, Color(sz, 0, 0, 0)); kn += 1
 	for b in bullets:
-		if b["rocket"] and ka < 700:
+		if ka >= 700: break
+		if b["rocket"]:
 			var pos := Vector3(b["x"], GState.combat.bullet_h(b, b["x"], b["y"]), b["y"])
 			mm_a.set_instance_transform(ka, Transform3D(Basis.IDENTITY, pos))
 			mm_a.set_instance_color(ka, Color(1.0, 0.8, 0.4, 1.0))
 			mm_a.set_instance_custom_data(ka, Color(9.0, 0, 0, 0)); ka += 1
+		elif b["owner"]["pk"] == "player":
+			var pos := Vector3(b["x"], GState.combat.bullet_h(b, b["x"], b["y"]), b["y"])
+			mm_a.set_instance_transform(ka, Transform3D(Basis.IDENTITY, pos))
+			mm_a.set_instance_color(ka, Color(1.0, 0.96, 0.72, 1.0))
+			mm_a.set_instance_custom_data(ka, Color(2.6, 0, 0, 0)); ka += 1
 	mm_a.visible_instance_count = ka
 	mm_n.visible_instance_count = kn
 

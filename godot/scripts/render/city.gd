@@ -10,6 +10,14 @@ const TREE_N: float = 420.0
 const TREE_F: float = 1000.0
 const CAP_N: int = 48
 const CAP_F: int = 160
+# Lote da esquina Rua Rui Barbosa x Travessa Santa Rita (substituído pelo Supermercado Pais & Filhos 3D)
+const _CUSTOM_CHUNK: int = 39022
+var _custom_lot: PackedVector2Array = PackedVector2Array([
+	Vector2(25175.0, 14695.0),
+	Vector2(25251.0, 14494.0),
+	Vector2(25068.0, 14409.0),
+	Vector2(24970.0, 14608.0),
+])
 
 var ready_ok: bool = false
 var mats: Dictionary = {}        # opaco, copia, folha, vidro, brilho
@@ -63,19 +71,37 @@ func _read(t: String, nome: String) -> Dictionary:
 	if oe != null:
 		var fo := FileAccess.open(DIR + "city_objs.pack", FileAccess.READ); fo.seek(int(_base["o"]) + int(oe[0])); var to: int = fo.get_32()
 		r["obj"] = JSON.parse_string(fo.get_buffer(int(oe[1]) - 4).decompress(to, FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()); r["part"] = {}
-	for s in h["s"]: r["meshes"][s["g"]] = _surface(b, o, s, r["obj"]["s"].get(s["g"], []) if oe != null else [], r.get("part", {}))
-	if h.has("sol"): r["sol"] = b.slice(o + int(h["sol"][0]), o + int(h["sol"][0]) + int(h["sol"][1]) * 4).to_float32_array()
+	var clip_lot: bool = (nome == "f_%d" % _CUSTOM_CHUNK or nome == "n_%d" % _CUSTOM_CHUNK)
+	var ox: float = float(int(_CUSTOM_CHUNK / 1000)) * GMath.CHP
+	var oz: float = float(_CUSTOM_CHUNK % 1000) * GMath.CHP
+	for s in h["s"]: r["meshes"][s["g"]] = _surface(b, o, s, r["obj"]["s"].get(s["g"], []) if oe != null else [], r.get("part", {}), clip_lot, ox, oz)
+	if h.has("sol"):
+		var sol_arr: PackedFloat32Array = b.slice(o + int(h["sol"][0]), o + int(h["sol"][0]) + int(h["sol"][1]) * 4).to_float32_array()
+		if clip_lot:
+			for si in range(0, sol_arr.size(), 6):
+				if Geometry2D.is_point_in_polygon(Vector2(sol_arr[si] * 10.0 + ox, sol_arr[si + 1] * 10.0 + oz), _custom_lot):
+					sol_arr[si] = -1e5; sol_arr[si + 1] = -1e5; sol_arr[si + 3] = 0.001; sol_arr[si + 4] = 0.001
+		r["sol"] = sol_arr
 	if h.has("i"):
 		var w: Dictionary = h["i"][1]; var tot: int = 0
 		for q in w: tot += int(w[q][1]) * 16
 		var fl := b.slice(o + int(h["i"][0]), o + int(h["i"][0]) + tot * 4).to_float32_array()
 		var d := {}
-		for q in w: d[q] = fl.slice(int(w[q][0]), int(w[q][0]) + int(w[q][1]) * 16)
+		for q in w:
+			var sl: PackedFloat32Array = fl.slice(int(w[q][0]), int(w[q][0]) + int(w[q][1]) * 16)
+			if clip_lot and not sl.is_empty():
+				var kept := PackedFloat32Array()
+				for ii in range(0, sl.size(), 16):
+					if not Geometry2D.is_point_in_polygon(Vector2(sl[ii + 3] * 10.0, sl[ii + 11] * 10.0), _custom_lot):
+						kept.append_array(sl.slice(ii, ii + 16))
+				sl = kept
+			if not sl.is_empty():
+				d[q] = sl
 		r["inst"] = d
 	return r
 
 ## solta: trechos [objeto, vértice, quantos, índice, quantos] guardados à parte para o objeto poder quebrar
-func _surface(b: PackedByteArray, o: int, s: Dictionary, solta: Array, part: Dictionary) -> ArrayMesh:
+func _surface(b: PackedByteArray, o: int, s: Dictionary, solta: Array, part: Dictionary, clip_lot: bool = false, ox: float = 0.0, oz: float = 0.0) -> ArrayMesh:
 	var n: int = int(s["n"]); var m: int = int(s["m"]); var k: float = 1.0 / float(s["k"])
 	var px: int = o + int(s["p"][0]); var py: int = o + int(s["p"][1]); var pz: int = o + int(s["p"][2])
 	var x: int = int(s["b"][0]); var y: int = int(s["b"][1]); var z: int = int(s["b"][2])
@@ -86,6 +112,15 @@ func _surface(b: PackedByteArray, o: int, s: Dictionary, solta: Array, part: Dic
 	var I := b.slice(o + int(s["i"]), o + int(s["i"]) + m * 4).to_int32_array()
 	var a: int = 0
 	for i in m: a += I[i]; I[i] = a
+	if clip_lot:
+		# Remove triângulos dos prédios genéricos no lote do Supermercado Pais & Filhos preservando offsets de solta
+		for ti in range(0, m - 2, 3):
+			var va: Vector3 = V[I[ti]]; var vb: Vector3 = V[I[ti + 1]]; var vc: Vector3 = V[I[ti + 2]]
+			var wx: float = ox + (va.x + vb.x + vc.x) * (10.0 / 3.0)
+			var wz: float = oz + (va.z + vb.z + vc.z) * (10.0 / 3.0)
+			if Geometry2D.is_point_in_polygon(Vector2(wx, wz), _custom_lot):
+				I[ti + 1] = I[ti]
+				I[ti + 2] = I[ti]
 	var A: Array = []; A.resize(Mesh.ARRAY_MAX)
 	A[Mesh.ARRAY_VERTEX] = V; A[Mesh.ARRAY_INDEX] = I
 	A[Mesh.ARRAY_CUSTOM0] = b.slice(o + int(s["a"]), o + int(s["a"]) + n * 4)
