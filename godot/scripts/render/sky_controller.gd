@@ -100,6 +100,7 @@ func build_sky(parent: Node3D) -> void:
 	mesh_inst.mesh = sph
 	mesh_inst.material_override = mat
 	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mesh_inst.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mesh_inst.extra_cull_margin = 16384.0
 	parent.add_child(mesh_inst)
 

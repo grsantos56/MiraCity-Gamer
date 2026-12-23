@@ -17,6 +17,7 @@ const REC_P: Array = ["Hips", "Spine"]
 
 var CHR: Dictionary = {"ready": false}
 var RIGS: Dictionary = {}
+var _npc_shader: Shader = null
 
 func init_chars() -> void:
 	if CHR["ready"]:
@@ -74,12 +75,14 @@ func _decode_nrm(b64: String, n: int) -> PackedVector3Array:
 		out[i] = Vector3(float(raw.decode_s8(o)) / 127.0, float(raw.decode_s8(o + 1)) / 127.0, float(raw.decode_s8(o + 2)) / 127.0)
 	return out
 
-func _build_skinned_mesh(P: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, SI: PackedInt32Array, SW: PackedFloat32Array, I: PackedInt32Array) -> ArrayMesh:
+func _build_skinned_mesh(P: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, SI: PackedInt32Array, SW: PackedFloat32Array, I: PackedInt32Array, with_tangents: bool = false) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = P
 	arrays[Mesh.ARRAY_NORMAL] = N
+	if with_tangents and GState.mesh_builder != null:
+		arrays[Mesh.ARRAY_TANGENT] = GState.mesh_builder.compute_tangents(P, N, UV, I)
 	arrays[Mesh.ARRAY_TEX_UV] = UV
 	arrays[Mesh.ARRAY_BONES] = SI
 	arrays[Mesh.ARRAY_WEIGHTS] = SW
@@ -352,14 +355,31 @@ func get_rig(key: String) -> Dictionary:
 		t += 3
 
 	GState.gunpose.add_fingers(R, D, P, SI, SW)
-	R["geo"] = _build_skinned_mesh(P, N, UV, SI, SW, I)
+	R["geo"] = _build_skinned_mesh(P, N, UV, SI, SW, I, true)
 	var img: Image = GData.decode_data_url_image(D["tex"])
 	var tex: ImageTexture = null
+	var ntex: ImageTexture = null
+	var rtex: ImageTexture = null
 	if img != null:
 		img.generate_mipmaps()
 		tex = ImageTexture.create_from_image(img)
+		ntex = GData.make_normal_tex_from_image(img, 0.95, 256, false)
+		rtex = GData.make_roughness_tex_from_image(img, 0.34, 0.92, true, 256)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex; mat.roughness = 0.8; mat.metallic = 0.0
+	mat.albedo_texture = tex
+	mat.roughness = 1.0 if rtex != null else 0.70
+	mat.metallic = 0.05
+	mat.rim_enabled = true
+	mat.rim = 0.22
+	mat.rim_tint = 0.45
+	if rtex != null:
+		mat.roughness_texture = rtex
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	if ntex != null:
+		mat.normal_enabled = true
+		mat.normal_texture = ntex
+		mat.normal_scale = 0.58
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	R["mat"] = mat
 	rig_setup(R, D, float(D["hs"]))
 	R["scale"] = float(RIG_H.get(key, 18.0)) / float(D["height"])
@@ -489,14 +509,18 @@ func make_char_node(p: Dictionary) -> Dictionary:
 	mi.skin = R["skin"]
 	mi.skeleton = NodePath("..")
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	if rk != null:
 		mi.material_override = R["mat"]
 	else:
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = look_palette(L)
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		mat.roughness = 0.85; mat.metallic = 0.0
-		mi.material_override = mat
+		if _npc_shader == null:
+			_npc_shader = load("res://shaders/character_npc.gdshader")
+		var smat := ShaderMaterial.new()
+		smat.shader = _npc_shader
+		smat.set_shader_parameter("pal_tex", look_palette(L))
+		smat.set_shader_parameter("u_sleeve", 1.0 if bool(L["sleeve"]) else 0.0)
+		smat.set_shader_parameter("u_shorts", 1.0 if bool(L["shorts"]) else 0.0)
+		mi.material_override = smat
 	skel.add_child(mi)
 
 	var S: Dictionary = {

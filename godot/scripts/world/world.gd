@@ -99,7 +99,7 @@ func build_graph() -> void:
 		var a: int = int(e[0])
 		var b: int = int(e[1])
 		var c: int = int(e[2])
-		var s: int = 2 if int(e[3]) == 2 else 0 # todas as ruas urbanas asfaltadas; terra/barro permanece s=2
+		var s: int = int(e[3]) # 0=asfalto, 1=paralelepípedo, 2=terra/barro
 		var n_idx: int = int(e[5])
 		var mid: Array = e[6]
 		var is_main: bool = bool(e[7])
@@ -741,6 +741,107 @@ func build_terrain() -> void:
 					var m: float = minf(target, blend)
 					if m < HG[k]:
 						HG[k] = m
+
+	_sculpt_rui_barbosa_slope()
+
+func _smooth_ramp(t_in: float) -> float:
+	var t: float = clampf(t_in, 0.0, 1.0)
+	const E: float = 0.12
+	if t < E:
+		return (t * t) / (2.0 * E * (1.0 - E))
+	elif t <= 1.0 - E:
+		return (t - E * 0.5) / (1.0 - E)
+	else:
+		var u: float = 1.0 - t
+		return 1.0 - (u * u) / (2.0 * E * (1.0 - E))
+
+func _sculpt_rui_barbosa_slope() -> void:
+	# Subida na Rua Rui Barbosa de (2620 m, 1260 m) até (2500 m, 1513 m); após esse ponto segue plana
+	var segs: Array = []
+	var min_x: float = INF; var max_x: float = -INF
+	var min_y: float = INF; var max_y: float = -INF
+	for e in RG["edges"]:
+		if str(e.get("name", "")) != "Rua Rui Barbosa":
+			continue
+		var pts: Array = e["pts"]
+		for k in range(1, pts.size()):
+			var ax: float = float(pts[k - 1][0]); var ay: float = float(pts[k - 1][1])
+			var bx: float = float(pts[k][0]); var by: float = float(pts[k][1])
+			segs.append([ax, ay, bx, by])
+			min_x = minf(min_x, minf(ax, bx)); max_x = maxf(max_x, maxf(ax, bx))
+			min_y = minf(min_y, minf(ay, by)); max_y = maxf(max_y, maxf(ay, by))
+	if segs.is_empty():
+		return
+
+	const X0: float = 26200.0; const Y0: float = 12600.0 # 2620 m, 1260 m (início da subida)
+	const X1: float = 25000.0; const Y1: float = 15130.0 # 2500 m, 1513 m (fim da subida / início plano)
+	const FLAT_HALF: float = 92.0
+	const BLEND_R: float = 360.0
+	var dx: float = X1 - X0; var dy: float = Y1 - Y0
+	var L: float = sqrt(dx * dx + dy * dy)
+	var ux: float = dx / L; var uy: float = dy / L
+
+	# Encontra o limite longitudinal final da Rua Rui Barbosa (para manter plana até o fim da rua)
+	var max_s: float = L
+	for sg in segs:
+		var sa: float = (float(sg[0]) - X0) * ux + (float(sg[1]) - Y0) * uy
+		var sb: float = (float(sg[2]) - X0) * ux + (float(sg[3]) - Y0) * uy
+		max_s = maxf(max_s, maxf(sa, sb))
+
+	var h_base: float = ground_h(X0, Y0)
+	var h_top: float = maxf(h_base + 230.0, ground_h(24580.0, 15750.0) + 85.0)
+
+	var i0: int = maxi(0, int(floor((min_x - BLEND_R) / HGS)))
+	var i1: int = mini(HGW - 1, int(ceil((max_x + BLEND_R) / HGS)))
+	var j0: int = maxi(0, int(floor((min_y - BLEND_R) / HGS)))
+	var j1: int = mini(HGH - 1, int(ceil((max_y + BLEND_R) / HGS)))
+	var span_inv: float = 1.0 / (BLEND_R - FLAT_HALF)
+	var blend_r2: float = BLEND_R * BLEND_R
+
+	for j in range(j0, j1 + 1):
+		var wy: float = float(j) * HGS
+		var row: int = j * HGW
+		for i in range(i0, i1 + 1):
+			var wx: float = float(i) * HGS
+			var bd2: float = blend_r2
+			for sg in segs:
+				var ax: float = float(sg[0]); var ay: float = float(sg[1])
+				var bx: float = float(sg[2]); var by: float = float(sg[3])
+				var sdx: float = bx - ax; var sdy: float = by - ay
+				var l2: float = sdx * sdx + sdy * sdy
+				var u: float = clampf(((wx - ax) * sdx + (wy - ay) * sdy) / l2 if l2 > 1e-6 else 0.0, 0.0, 1.0)
+				var d2: float = GMath.dist2(wx, wy, ax + sdx * u, ay + sdy * u)
+				if d2 < bd2:
+					bd2 = d2
+			if bd2 >= blend_r2:
+				continue
+			var d_road: float = sqrt(bd2)
+			var w_lat: float = 1.0
+			if d_road > FLAT_HALF:
+				var lt: float = clampf((d_road - FLAT_HALF) * span_inv, 0.0, 1.0)
+				w_lat = 1.0 - lt * lt * (3.0 - 2.0 * lt)
+
+			var s: float = (wx - X0) * ux + (wy - Y0) * uy
+			var w_lon: float = 1.0
+			if s < 0.0:
+				var bt: float = clampf((-s) / 180.0, 0.0, 1.0)
+				w_lon = 1.0 - bt * bt * (3.0 - 2.0 * bt)
+			elif s > max_s:
+				var et: float = clampf((s - max_s) / 280.0, 0.0, 1.0)
+				w_lon = 1.0 - et * et * (3.0 - 2.0 * et)
+
+			var w_tot: float = w_lat * w_lon
+			if w_tot <= 0.0001:
+				continue
+			var h_tgt: float
+			if s <= 0.0:
+				h_tgt = h_base
+			elif s < L:
+				h_tgt = lerpf(h_base, h_top, _smooth_ramp(s / L))
+			else:
+				h_tgt = h_top
+			var idx: int = row + i
+			HG[idx] = lerpf(HG[idx], h_tgt, w_tot)
 
 func river_dist(x: float, y: float, max_r: float) -> Dictionary:
 	var best: float = INF

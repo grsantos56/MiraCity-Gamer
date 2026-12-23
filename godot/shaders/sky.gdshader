@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, fog_disabled;
 
-uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D noise_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float u_time = 0.0;
 uniform float u_gold = 0.0;
 uniform float u_night = 0.0;

@@ -3,7 +3,7 @@ extends Node3D
 ## Nó raiz e orquestrador principal de Mirador (porta src/game/boot.js e src/game/loop.js).
 
 var _last_dist_t: float = 0.0
-var _aq: Dictionary = {"dts": [], "t": 0.0, "slow": 0, "fast": 0, "wait": 6, "scale": 1.0, "warm": 3.0, "rose": false}
+var _aq: Dictionary = {"dts": [], "t": 0.0, "slow": 0, "fast": 0, "wait": 6, "scale": 1.0, "warm": 6.0, "rose": false}
 var _timers: Array = []
 
 func _ready() -> void:
@@ -376,12 +376,12 @@ func _auto_quality(dt: float) -> void:
 	var arr: Array = _aq["dts"]; arr.sort()
 	var m: float = arr[arr.size() >> 1]
 	_aq["dts"] = []; _aq["t"] = 0.0
-	_aq["slow"] = (int(_aq["slow"]) + 1) if m > 0.0225 else 0
-	_aq["fast"] = (int(_aq["fast"]) + 1) if m < 0.0178 else 0
-	if int(_aq["slow"]) >= 2:
+	_aq["slow"] = (int(_aq["slow"]) + 1) if m > 0.028 else 0
+	_aq["fast"] = (int(_aq["fast"]) + 1) if m < 0.0185 else 0
+	if int(_aq["slow"]) >= 4:
 		_aq["slow"] = 0
 		if bool(_aq["rose"]): _aq["wait"] = mini(60, int(_aq["wait"]) * 2); _aq["rose"] = false
-		var low: float = 0.65 if (GState.renderer.gfx_level() == 0 or bool(G["gfxLocked"])) else 0.75
+		var low: float = 0.78 if (GState.renderer.gfx_level() == 0 or bool(G["gfxLocked"])) else 0.84
 		if float(_aq["scale"]) > low + 0.01:
 			_aq["scale"] = maxf(low, float(_aq["scale"]) - (0.15 if m > 0.033 else 0.08))
 			get_viewport().scaling_3d_scale = float(_aq["scale"])
