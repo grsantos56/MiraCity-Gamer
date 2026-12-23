@@ -539,15 +539,27 @@ func _get_sfx(name: String) -> AudioStreamWAV:
 	var dur_s: float = 0.4
 	match name:
 		"explode": dur_s = 1.4
-		"alert", "mission": dur_s = 1.15
+		"alert", "mission", "agua": dur_s = 1.15
 		"fail": dur_s = 0.85
 		"sniper", "rpg", "go", "start": dur_s = 0.65
-		"shotgun", "crash", "horn", "latido": dur_s = 0.45
+		"shotgun", "crash", "horn", "latido", "metal", "madeira": dur_s = 0.45
 		"pistol", "rifle", "cash", "pickup", "jack": dur_s = 0.25
 		_: dur_s = 0.18
 	var buf := PackedFloat32Array()
 	buf.resize(int(dur_s * float(SR)))
 	match name:
+		"metal":
+			_mix_noise(buf, 0.0, 0.12, 1500.0, "bandpass", 0.9)
+			for q in [[310.0, 0.2], [523.0, 0.14], [871.0, 0.09]]: _mix_tone(buf, 0.0, q[0], 0.4, "sine", q[1], q[0] * 0.97)
+			_mix_noise(buf, 0.18, 0.1, 2200.0, "bandpass", 0.35)
+		"madeira":
+			for q in [0.0, 0.05, 0.13]: _mix_noise(buf, q, 0.07, 750.0, "bandpass", 0.9 - q * 3.0)
+			_mix_tone(buf, 0.0, 140.0, 0.08, "sine", 0.4, 70.0)
+		"plastico":
+			_mix_noise(buf, 0.0, 0.1, 480.0, "bandpass", 0.9)
+			_mix_noise(buf, 0.09, 0.08, 800.0, "bandpass", 0.4)
+		"agua":
+			_mix_noise(buf, 0.0, 1.1, 2600.0, "bandpass", 0.4)
 		"latido":
 			for q in [0.0, 0.2]:
 				_mix_tone(buf, q, 620.0, 0.11, "square", 0.16, 260.0)

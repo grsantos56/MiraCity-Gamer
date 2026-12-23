@@ -3,8 +3,9 @@ extends RefCounted
 ## IA de carros (roteamento, polícia, corrida, perseguição), IA de pedestres,
 ## campo de fluxo BFS, desvio de carros e colisão pedestre-carro.
 
-const FF_R: int = 60
-const FF_SIZE: int = 121
+const FF_R: int = 120 # mapa de perseguição: 120 quadrados de 1 m para cada lado do jogador
+const FF_SIZE: int = 241
+const FF_C: float = 10.0
 var ff_dist: PackedInt32Array = PackedInt32Array()
 var ff_ox: int = 0
 var ff_oy: int = 0
@@ -353,59 +354,188 @@ func keep_slide(p: Dictionary) -> void:
 		p["slide"] = 1 if randf() < 0.5 else -1
 	p["slideT"] = 0.45
 
-func apply_slide(p: Dictionary, vx: float, vy: float, k: float) -> Vector2:
-	keep_slide(p)
-	var s: float = float(p["slide"])
-	return Vector2(vx * k - vy * s * (1.0 - k), vy * k + vx * s * (1.0 - k))
-
-func path_blocked(x0: float, y0: float, x1: float, y1: float) -> bool:
-	var wrld: Variant = GState.world
-	if wrld.solid_at(x1, y1): return true
-	var mx: float = (x0 + x1) * 0.5; var my: float = (y0 + y1) * 0.5
-	return wrld.solid_at(mx, my) or not GState.collision.los(x0, y0, x1, y1)
-
-func ped_wander(p: Dictionary, dt: float) -> Vector2:
+func ped_wander(p: Dictionary, _dt: float) -> Vector2:
 	if not p.has("pe") or p.get("wps", null) == null:
 		ped_attach(p)
-	var wps: Array = p["wps"]
-	if wps.is_empty():
+	for _i in range(2):
+		var L: Array = p["wps"]
+		while not L.is_empty() and (GMath.dist2(p["x"], p["y"], L[0]["x"], L[0]["y"]) < 196.0 or not GState.collision.cell_free(L[0]["x"], L[0]["y"])): L.pop_front()
+		if not L.is_empty(): break
 		if int(p["pe"]) >= 0: ped_plan(p)
-		wps = p["wps"]
-		if wps.is_empty(): return Vector2.ZERO
-	var wrld: Variant = GState.world
-	while not wps.is_empty() and wrld.solid_at(wps[0]["x"], wps[0]["y"]):
-		wps.pop_front()
-	if wps.is_empty():
-		if int(p["pe"]) >= 0: ped_plan(p)
-		wps = p["wps"]
-		if wps.is_empty(): return Vector2.ZERO
-	var w: Dictionary = wps[0]
-	var d: float = GMath.dist(p["x"], p["y"], w["x"], w["y"])
-	var jammed: bool = p["blocked"] or path_blocked(p["x"], p["y"], w["x"], w["y"])
-	if d < 12.0 or (jammed and d < 40.0):
-		wps.pop_front(); p["jamT"] = 0.0; return Vector2.ZERO
-	var v := Vector2((w["x"] - p["x"]) / d * p["walkSpd"], (w["y"] - p["y"]) / d * p["walkSpd"])
-	if jammed:
-		p["jamT"] = float(p.get("jamT", 0.0)) + dt
-		v = apply_slide(p, v.x, v.y, 0.25)
-		if p["jamT"] > 0.5:
-			wps.pop_front(); p["jamT"] = 0.0
-			if wps.is_empty():
-				p.erase("pe"); p["wps"] = null; ped_attach(p)
-	else:
-		p["jamT"] = 0.0
-	return v
+	if p["wps"].is_empty(): return Vector2.ZERO
+	return move_to(p, p["wps"][0]["x"], p["wps"][0]["y"], p["walkSpd"])
 
 func move_to(p: Dictionary, tx: float, ty: float, sp: float) -> Vector2:
-	if sp == 0.0: return Vector2.ZERO
-	var d: float = GMath.dist(p["x"], p["y"], tx, ty)
-	if d == 0.0: d = 1.0
-	var vx: float = (tx - p["x"]) / d * sp
-	var vy: float = (ty - p["y"]) / d * sp
-	var look: float = minf(18.0, d)
-	if p["blocked"] or path_blocked(p["x"], p["y"], p["x"] + (tx - p["x"]) / d * look, p["y"] + (ty - p["y"]) / d * look):
-		return apply_slide(p, vx, vy, 0.28)
-	return Vector2(vx, vy)
+	var v := Vector2(tx - p["x"], ty - p["y"])
+	p["goal"] = Vector2(tx, ty)
+	return v.normalized() * sp
+
+# ---------- desvio de obstáculos ----------
+## caminho livre em linha reta (paredes, objetos de rua, escadas e carros parados)
+func way_clear(p: Dictionary, d: Vector2, look: float, cars: Array) -> bool:
+	var C: Variant = GState.collision; var R: float = MiradorCollision.PED_R; var s: float = 4.0
+	while true:
+		s = minf(s, look)
+		var x: float = p["x"] + d.x * s; var y: float = p["y"] + d.y * s
+		if C.circle_push(x, y, R) != Vector2.ZERO: return false
+		for c in cars:
+			if Vector2(c[0] - x, c[1] - y).length_squared() < c[2] and Vector2(c[0] - p["x"], c[1] - p["y"]).dot(d) > 0.0: return false
+		if s >= look: return true
+		s += 5.0
+	return true
+
+func _still_cars(p: Dictionary, r: float) -> Array:
+	var L: Array = []
+	for c in GState.G["cars"]:
+		if c["speed"] > 15.0 or is_same(c, p.get("myCar", null)) or GMath.dist2(c["x"], c["y"], p["x"], p["y"]) > r * r: continue
+		var q: float = c["spec"]["wid"] * 0.5 + float(p["r"]) + 1.0
+		for cc in GState.vehicles.car_circles(c): L.append([cc[0], cc[1], q * q])
+		L.append([c["x"], c["y"], q * q])
+	return L
+
+const TURNS: Array = [0.35, 0.7, 1.05, 1.45, 1.9]
+var _path_ms: int = 0 # quando foi calculada a última rota (uma por vez, para não pesar)
+var _now: float = 0.0
+var _chase_t: float = 0.0
+
+## transforma a vontade (v) em passo possível: segue a rota de desvio, contorna o que está perto ou calcula outra rota
+func steer(p: Dictionary, v: Vector2, dt: float) -> Vector2:
+	var sp: float = v.length()
+	if sp < 1.0:
+		p["nav"] = null; p["stA"] = 0.0; p["progT"] = 0.0; return v
+	var pos := Vector2(p["x"], p["y"]); var goal: Vector2 = p["goal"] if p.get("goal", null) != null else pos + v / sp * 110.0
+	# está rendendo? compara o que andou com o que queria andar
+	p["progT"] = float(p.get("progT", 0.0)) + dt
+	var stuck: bool = false
+	if p["progT"] >= 0.7:
+		var o: Vector2 = p.get("progP", pos)
+		stuck = p.has("progP") and pos.distance_to(o) < sp * GState.FOOT_K * 0.7 * 0.25 and p["stunT"] <= 0.0
+		p["progP"] = pos; p["progT"] = 0.0
+		p["lost"] = int(p.get("lost", 0)) + 1 if stuck else 0
+	p["navW"] = float(p.get("navW", 0.0)) - dt
+	var nav: Variant = p.get("nav", null)
+	if nav != null:
+		p["navT"] -= dt
+		while not nav.is_empty() and pos.distance_squared_to(nav[0]) < 16.0: nav.pop_front()
+		if nav.is_empty() or p["navT"] <= 0.0 or stuck or p["navG"].distance_squared_to(goal) > 3600.0: p["nav"] = null; p["stT"] = 0.0
+		else: return (nav[0] - pos).normalized() * sp
+	p["stT"] = float(p.get("stT", 0.0)) - dt
+	if p["stT"] <= 0.0 or stuck:
+		p["stT"] = GMath.rnd(0.09, 0.14)
+		var d: Vector2 = v / sp; var cars: Array = _still_cars(p, 110.0); var look: float = minf(clampf(sp * 0.55, 20.0, 42.0), maxf(4.0, pos.distance_to(goal)))
+		p["stA"] = 0.0
+		var free: bool = way_clear(p, d, look, cars)
+		if not free or (stuck and int(p["lost"]) >= 2): # travado com o caminho livre é só gente na frente
+			var s: float = float(p.get("stS", 0.0)); var ok: bool = false
+			if s == 0.0: s = 1.0 if randf() < 0.5 else -1.0
+			if not stuck:
+				for a in TURNS:
+					for q in [s, -s]:
+						if way_clear(p, d.rotated(a * q), minf(look, 24.0), cars): p["stA"] = a * q; p["stS"] = q; ok = true; break
+					if ok: break
+			if (not ok or absf(p["stA"]) > 1.1) and Time.get_ticks_msec() - _path_ms > 50 and float(p.get("navW", 0.0)) <= 0.0:
+				_path_ms = Time.get_ticks_msec(); p["navW"] = 0.8 + 0.4 * mini(int(p.get("lost", 0)), 4)
+				var N: Array = find_path(pos, goal, cars, p["state"] == "wander")
+				if not N.is_empty(): p["nav"] = N; p["navT"] = 5.0; p["navG"] = goal; p["stS"] = 0.0; return (N[0] - pos).normalized() * sp
+				if not ok: p["stA"] = PI * 0.5 * s
+			if int(p.get("lost", 0)) >= 3: # sem saída: escolhe outro destino
+				p["lost"] = 0; p["wps"] = null; p.erase("pe")
+		else: p["stS"] = 0.0
+	return v.rotated(p["stA"])
+
+const NC: float = 4.0
+const NR: int = 36
+## rota curta em volta dos obstáculos (A* em quadrados de 40 cm, até 14 m); vazia se não houver
+func find_path(a: Vector2, b: Vector2, cars: Array, walk: bool) -> Array:
+	var C: Variant = GState.collision; var W: Variant = GState.world
+	var sx: int = int(floor(a.x / NC)); var sy: int = int(floor(a.y / NC)); var tgt := Vector2(b.x / NC - 0.5 - sx, b.y / NC - 0.5 - sy)
+	if tgt.length() > NR - 2: tgt = tgt.normalized() * (NR - 2)
+	const S: int = 128
+	var st: int = 64 * S + 64; var g := {st: 0.0}; var from := {}; var done := {}; var best: int = st; var bh: float = tgt.length(); var h0: float = bh
+	var heap: Array = [[bh, st]]; var n: int = 0
+	while not heap.is_empty() and n < 500:
+		var top: Array = heap[0]; var last: Array = heap.pop_back()
+		if not heap.is_empty(): # desce o último na pilha ordenada
+			var i: int = 0; var m: int = heap.size()
+			while true:
+				var k: int = i * 2 + 1
+				if k >= m: break
+				if k + 1 < m and heap[k + 1][0] < heap[k][0]: k += 1
+				if heap[k][0] >= last[0]: break
+				heap[i] = heap[k]; i = k
+			heap[i] = last
+		var c: int = top[1]
+		if done.has(c): continue
+		done[c] = true; n += 1
+		var cx: int = c % S - 64; var cy: int = c / S - 64; var h: float = Vector2(cx, cy).distance_to(tgt)
+		if h < bh: bh = h; best = c
+		if h < 1.5: break
+		var fr: Array = [false, false, false, false]
+		for i in range(8):
+			var dx: int = [1, 0, -1, 0, 1, -1, -1, 1][i]; var dy: int = [0, 1, 0, -1, 1, 1, -1, -1][i]
+			if i >= 4 and not (fr[i - 4] and fr[(i - 3) % 4]): continue
+			var nx: int = cx + dx; var ny: int = cy + dy
+			if absi(nx) > NR or absi(ny) > NR: continue
+			var wx: float = (sx + nx + 0.5) * NC; var wy: float = (sy + ny + 0.5) * NC
+			if not C.cell_free(wx, wy): continue
+			var hit: bool = false
+			for q in cars:
+				if (q[0] - wx) * (q[0] - wx) + (q[1] - wy) * (q[1] - wy) < q[2]: hit = true; break
+			if hit: continue
+			if i < 4: fr[i] = true
+			var k: int = (ny + 64) * S + nx + 64
+			if done.has(k): continue
+			var cost: float = g[c] + (1.0 if i < 4 else 1.414) * (1.7 if walk and W.tile_at(wx, wy) == GMath.TR else 1.0)
+			if g.has(k) and g[k] <= cost: continue
+			g[k] = cost; from[k] = c
+			var it: Array = [cost + Vector2(nx, ny).distance_to(tgt) * 1.15, k]; heap.append(it); var j: int = heap.size() - 1
+			while j > 0 and heap[(j - 1) / 2][0] > it[0]: heap[j] = heap[(j - 1) / 2]; j = (j - 1) / 2
+			heap[j] = it
+	if best == st or bh > h0 - 1.0 and n < 500: return []
+	var L: Array = []
+	while best != st: L.append(Vector2((sx + best % S - 64 + 0.5) * NC, (sy + best / S - 64 + 0.5) * NC)); best = from[best]
+	L.reverse()
+	# corta as curvas desnecessárias
+	var R: Array = []; var o: Vector2 = a; var i: int = 0
+	while i < L.size():
+		var j: int = i
+		for k in [mini(i + 12, L.size() - 1), mini(i + 6, L.size() - 1), mini(i + 3, L.size() - 1)]:
+			if k > i and way_clear({"x": o.x, "y": o.y}, (L[k] - o).normalized(), o.distance_to(L[k]), cars): j = k; break
+		R.append(L[j]); o = L[j]; i = j + 1
+	return R
+
+## quem vem de frente ou anda mais devagar: cada um passa pela sua direita
+func pass_people(p: Dictionary, v: Vector2, dt: float) -> Vector2:
+	var sp: float = v.length()
+	if sp < 1.0 or p["state"] == "fight" or p["state"] == "attack": return v
+	p["ppT"] = float(p.get("ppT", 0.0)) - dt
+	if p["ppT"] <= 0.0:
+		p["ppT"] = 0.12; p["ppA"] = 0.0
+		var d: Vector2 = v / sp; var near: float = 34.0
+		for q in GState.G["peds"]:
+			if is_same(q, p) or not q["alive"] or q["car"] != null: continue
+			var r := Vector2(q["x"] - p["x"], q["y"] - p["y"]); var f: float = r.dot(d)
+			if f < 0.0 or f > near or absf(d.cross(r)) > 15.0 or Vector2(q["vx"], q["vy"]).dot(d) > sp * GState.FOOT_K * 0.9: continue
+			near = f; var a: float = 1.15 if f < 18.0 else 0.6
+			for t in [a, -a]:
+				if way_clear(p, d.rotated(t), 12.0, []): p["ppA"] = t; break
+	return v.rotated(p["ppA"])
+
+## olha antes de atravessar: espera na calçada enquanto vem carro
+func wait_to_cross(p: Dictionary, v: Vector2, dt: float) -> bool:
+	if p["state"] != "wander" or v == Vector2.ZERO: return false
+	p["crT"] = float(p.get("crT", 0.0)) - dt
+	if p["crT"] > 0.0: return p.get("crW", false)
+	p["crT"] = 0.2; p["crW"] = false
+	var W: Variant = GState.world; var d: Vector2 = v.normalized(); var a := Vector2(p["x"], p["y"]) + d * 10.0
+	if W.tile_at(p["x"], p["y"]) == GMath.TR or W.tile_at(a.x, a.y) != GMath.TR: p["crN"] = 0.0; return false
+	p["crN"] = float(p.get("crN", 0.0)) + 0.2
+	if p["crN"] > 8.0: return false
+	for c in GState.G["cars"]:
+		if c["speed"] < 25.0 or c["dead"]: continue
+		var cv := Vector2(c["vx"], c["vy"]); var r := a + d * 14.0 - Vector2(c["x"], c["y"]); var t: float = r.dot(cv) / cv.length_squared()
+		if t > 0.0 and t < 2.6 and (r - cv * t).length() < 38.0: p["crW"] = true; return true
+	return false
 
 func avoid_cars(p: Dictionary, v: Vector2) -> Vector2:
 	if (v.x == 0.0 and v.y == 0.0) or p["car"] != null:
@@ -415,7 +545,7 @@ func avoid_cars(p: Dictionary, v: Vector2) -> Vector2:
 	var fx: float = v.x / sp; var fy: float = v.y / sp
 	var best: Variant = null; var along: float = 48.0; var side: float = 0.0
 	for c in GState.G["cars"]:
-		if c["dead"] or c["driver"] == p: continue
+		if c["dead"] or c["speed"] < 15.0 or is_same(c["driver"], p): continue
 		var cx: float = c["x"] - p["x"]; var cy: float = c["y"] - p["y"]
 		var f: float = cx * fx + cy * fy
 		if f < -10.0 or f > 52.0: continue
@@ -429,20 +559,32 @@ func avoid_cars(p: Dictionary, v: Vector2) -> Vector2:
 	return Vector2(v.x - fy * s * sp * 0.9, v.y + fx * s * sp * 0.9)
 
 func update_flow(dt: float) -> void:
-	ff_t -= dt
-	if ff_t > 0.0: return
-	ff_t = 0.35
+	_now += dt; ff_t -= dt
+	if _now > _chase_t: return # ninguém perseguindo
 	var pl: Dictionary = GState.G["player"]
 	var f: Dictionary = pl["car"] if pl["car"] != null else pl
-	var wrld: Variant = GState.world
+	var wrld: Variant = GState.world; var C: Variant = GState.collision
+	# mede aos poucos o que é sólido em volta do jogador, do mais perto para o mais longe
+	var bi: int = int(floor(f["x"] / 80.0)); var bj: int = int(floor(f["y"] / 80.0)); var t0: int = Time.get_ticks_usec(); var full: bool = true
+	if C.nav.size() > 5000: C.nav.clear()
+	for r in range(FF_R / 8 + 1):
+		for i in range(-r, r + 1):
+			for j in (range(-r, r + 1) if absi(i) == r else [-r, r]):
+				if C.nav.has((bi + i) * 4096 + bj + j): continue
+				if Time.get_ticks_usec() - t0 > 1000: full = false; break
+				C.nav_fill(bi + i, bj + j)
+			if not full: break
+		if not full: break
+	if ff_t > 0.0: return
+	ff_t = 0.4
 	if _ff_task >= 0:
 		if not WorkerThreadPool.is_task_completed(_ff_task):
 			ff_t = 0.0; return
 		_ff_wait()
 		ff_dist = _ff_new; ff_ox = _ff_nx; ff_oy = _ff_ny
-	_ff_nx = int(floor(f["x"] / GMath.T)) - FF_R
-	_ff_ny = int(floor(f["y"] / GMath.T)) - FF_R
-	_ff_task = WorkerThreadPool.add_task(_flow_job.bind(wrld.tiles, _ff_nx, _ff_ny, wrld.MW, wrld.MH))
+	_ff_nx = int(floor(f["x"] / FF_C)) - FF_R
+	_ff_ny = int(floor(f["y"] / FF_C)) - FF_R
+	_ff_task = WorkerThreadPool.add_task(_flow_job.bind(wrld.tiles, C.nav.duplicate(), _ff_nx, _ff_ny, wrld.MW, wrld.MH))
 
 var _ff_task: int = -1
 var _ff_new := PackedInt32Array()
@@ -451,55 +593,71 @@ var _ff_ny: int = 0
 func _ff_wait() -> void:
 	if _ff_task >= 0: WorkerThreadPool.wait_for_task_completion(_ff_task); _ff_task = -1
 
-func _flow_job(tiles: PackedByteArray, ox: int, oy: int, mw: int, mh: int) -> void:
-	var dist_v := PackedInt32Array(); dist_v.resize(FF_SIZE * FF_SIZE); dist_v.fill(-1)
-	var q := PackedInt32Array(); q.resize(FF_SIZE * FF_SIZE)
-	var head: int = 0; var tail: int = 0
-	var st: int = FF_R * FF_SIZE + FF_R
-	dist_v[st] = 0; q[tail] = st; tail += 1
+func _flow_job(tiles: PackedByteArray, nav: Dictionary, ox: int, oy: int, mw: int, mh: int) -> void:
+	const S: int = FF_SIZE
+	var D := PackedInt32Array(); D.resize(S * S); D.fill(-2) # -2 livre e ainda não visitado, -1 sólido
+	for i in range(S): D[i] = -1; D[(S - 1) * S + i] = -1; D[i * S] = -1; D[i * S + S - 1] = -1
+	for bi in range(ox >> 3, ((ox + S) >> 3) + 1):
+		for bj in range(oy >> 3, ((oy + S) >> 3) + 1):
+			var B: Variant = nav.get(bi * 4096 + bj, null)
+			for b in range(8):
+				var y: int = bj * 8 + b - oy
+				if y < 1 or y >= S - 1: continue
+				for a in range(8):
+					var x: int = bi * 8 + a - ox
+					if x < 1 or x >= S - 1: continue
+					var tx: int = (bi * 8 + a) >> 1; var ty: int = (bj * 8 + b) >> 1
+					if tx < 0 or ty < 0 or tx >= mw or ty >= mh: D[y * S + x] = -1; continue
+					var t: int = tiles[ty * mw + tx]
+					if t == GMath.TW or t == GMath.TF or (B[b * 8 + a] == 0 if B != null else t == GMath.TB): D[y * S + x] = -1
+	var q := PackedInt32Array(); q.resize(S * S)
+	var head: int = 0; var tail: int = 1; var st: int = FF_R * S + FF_R
+	D[st] = 0; q[0] = st
 	while head < tail:
 		var k: int = q[head]; head += 1
-		var x: int = k % FF_SIZE
-		var y: int = k / FF_SIZE
-		var d: int = dist_v[k] + 1
-		for dd in range(4):
-			var nx: int = x + MiradorWorld.DX[dd]
-			var ny: int = y + MiradorWorld.DY[dd]
-			if nx < 0 or ny < 0 or nx >= FF_SIZE or ny >= FF_SIZE: continue
-			var nk: int = ny * FF_SIZE + nx
-			if dist_v[nk] >= 0: continue
-			var tx: int = ox + nx; var ty: int = oy + ny
-			if tx < 0 or ty < 0 or tx >= mw or ty >= mh: continue
-			var t: int = tiles[ty * mw + tx]
-			if t == GMath.TB or t == GMath.TW or t == GMath.TF: continue
-			dist_v[nk] = d; q[tail] = nk; tail += 1
-	_ff_new = dist_v
+		var d: int = D[k] + 1
+		for n in [k + 1, k - 1, k + S, k - S]:
+			if D[n] == -2: D[n] = d; q[tail] = n; tail += 1
+	_ff_new = D
 
-func flow_dir(x: float, y: float) -> Variant:
-	var tx: int = int(floor(x / GMath.T)) - ff_ox
-	var ty: int = int(floor(y / GMath.T)) - ff_oy
-	if tx < 1 or ty < 1 or tx >= FF_SIZE - 1 or ty >= FF_SIZE - 1: return null
-	var d: int = ff_dist[ty * FF_SIZE + tx]
-	if d <= 0: return null
-	var bx: int = -1; var by: int = -1; var bd: int = d
-	for oy in range(-1, 2):
-		for ox in range(-1, 2):
-			if ox == 0 and oy == 0: continue
-			var nd: int = ff_dist[(ty + oy) * FF_SIZE + tx + ox]
-			if nd < 0 or nd >= bd: continue
-			if ox != 0 and oy != 0 and (ff_dist[ty * FF_SIZE + tx + ox] < 0 or ff_dist[(ty + oy) * FF_SIZE + tx] < 0):
-				continue
-			bd = nd; bx = tx + ox; by = ty + oy
-	if bx < 0: return null
-	return Vector2((float(ff_ox + bx) + 0.5) * GMath.T, (float(ff_oy + by) + 0.5) * GMath.T)
+## próximo ponto do caminho até o jogador, uns 6 m à frente; nulo se não houver caminho conhecido
+func flow_dir(p: Dictionary) -> Variant:
+	const S: int = FF_SIZE
+	var tx: int = int(floor(p["x"] / FF_C)) - ff_ox; var ty: int = int(floor(p["y"] / FF_C)) - ff_oy
+	if ff_dist.is_empty() or tx < 2 or ty < 2 or tx >= S - 2 or ty >= S - 2: return null
+	var k: int = ty * S + tx; var d: int = ff_dist[k]
+	if d < 0: # encostado em alguma coisa: usa o quadrado livre ao lado
+		for n in [k + 1, k - 1, k + S, k - S, k + S + 1, k + S - 1, k - S + 1, k - S - 1]:
+			if ff_dist[n] >= 0 and (d < 0 or ff_dist[n] < d): d = ff_dist[n]; k = n
+		if d < 0: return null
+	p["ffD"] = d * FF_C
+	var L: Array = [k]
+	for _i in range(6):
+		var b: int = -1
+		for n in [k + 1, k - 1, k + S, k - S, k + S + 1, k + S - 1, k - S + 1, k - S - 1]:
+			if ff_dist[n] < 0 or ff_dist[n] >= d: continue
+			var o: int = n - k
+			if absi(o) != 1 and absi(o) != S: # diagonal só com os dois lados livres
+				var h: int = 1 if o == S + 1 or o == 1 - S else -1
+				if ff_dist[k + h] < 0 or ff_dist[k + o - h] < 0: continue
+			d = ff_dist[n]; b = n
+		if b < 0: break
+		k = b; L.append(k)
+	var a := Vector2(p["x"], p["y"])
+	for i in [L.size() - 1, L.size() / 2, mini(1, L.size() - 1)]:
+		var w := Vector2((ff_ox + L[i] % S + 0.5) * FF_C, (ff_oy + L[i] / S + 0.5) * FF_C)
+		if i <= 1 or way_clear(p, (w - a).normalized(), a.distance_to(w), []): return w
+	return null
 
 func chase_move(p: Dictionary, tx: float, ty: float, sp: float, sees: bool) -> Vector2:
-	if sees or GMath.dist(p["x"], p["y"], tx, ty) < 60.0:
-		return move_to(p, tx, ty, sp)
-	var w: Variant = flow_dir(p["x"], p["y"])
-	if w != null:
-		return move_to(p, w.x, w.y, sp)
-	return move_to(p, tx, ty, sp)
+	_chase_t = _now + 3.0
+	var d: float = GMath.dist(p["x"], p["y"], tx, ty)
+	if d < 45.0: return move_to(p, tx, ty, sp)
+	if float(p.get("ffT", 0.0)) < _now:
+		p["ffT"] = _now + GMath.rnd(0.12, 0.2); p["ffW"] = flow_dir(p)
+	# à vista vai reto, a não ser que o caminho de verdade seja uma volta (grade, muro baixo no meio)
+	if p.get("ffW", null) == null or (sees and float(p["ffD"]) < d * 1.5 + 50.0): return move_to(p, tx, ty, sp)
+	return move_to(p, p["ffW"].x, p["ffW"].y, sp)
 
 func npc_shoot(p: Dictionary, tx: float, ty: float) -> void:
 	var w: Variant = GState.WEAPONS.get(p["weapon"], null)
@@ -535,6 +693,7 @@ func update_ped_ai(p: Dictionary, dt: float) -> void:
 	if p["seeT"] <= 0.0:
 		p["seeT"] = 0.25 + randf() * 0.1
 		p["sees"] = ped_sees_player(p, 560.0) if (p["pk"] == "cop" or p["hostile"] or p["state"] == "guard") else false
+	p["goal"] = null
 	match p["state"]:
 		"wander":
 			v = ped_wander(p, dt)
@@ -551,7 +710,6 @@ func update_ped_ai(p: Dictionary, dt: float) -> void:
 				if d == 0.0: d = 1.0
 				var sp: float = float(p.get("fleeSpd", 74.0))
 				v = Vector2((p["x"] - th["x"]) / d * sp, (p["y"] - th["y"]) / d * sp)
-				if p["blocked"]: v = apply_slide(p, v.x, v.y, 0.4)
 				run = true
 		"surrender":
 			v = Vector2.ZERO
@@ -658,7 +816,8 @@ func update_ped_ai(p: Dictionary, dt: float) -> void:
 					car["crew"] += 1; p["remove"] = true
 			else:
 				v = move_to(p, car["x"], car["y"], 88.0); run = true
-	v = avoid_cars(p, v)
+	if wait_to_cross(p, v, dt): v = Vector2.ZERO
+	v = pass_people(p, steer(p, avoid_cars(p, v), dt), dt)
 	p["vx"] = v.x; p["vy"] = v.y; p["run"] = run
 	if v.x != 0.0 or v.y != 0.0:
 		if ((p["state"] != "attack" and p["state"] != "chase") or not p["sees"]) and not (p["state"] == "fight" and dP < 60.0):
@@ -675,7 +834,7 @@ func update_ped(p: Dictionary, dt: float) -> void:
 		if not p["rag"]:
 			p["x"] += p["kx"] * dt; p["y"] += p["ky"] * dt
 			var k: float = exp(-5.0 * dt)
-			p["kx"] *= k; p["ky"] *= k
+			p["kx"] *= k; p["ky"] *= k; unstick(p)
 		return
 	if p["car"] != null:
 		p["atk"] = null; p["x"] = p["car"]["x"]; p["y"] = p["car"]["y"]; p["down"] = 0.0
@@ -711,15 +870,13 @@ func update_ped(p: Dictionary, dt: float) -> void:
 	var kd: float = exp(-6.0 * dt)
 	p["kx"] *= kd; p["ky"] *= kd
 	# passos curtos quando é arremessado, para não atravessar parede
-	var is_pl: bool = p["pk"] == "player"; var R: float = MiradorCollision.PED_R
-	if float(p.get("ghost", 0.0)) > 0.0: p["ghost"] -= dt
-	var skip: int = 0 if is_pl else (2 if float(p.get("ghost", 0.0)) > 0.0 else 1)
+	var R: float = MiradorCollision.PED_R
 	var mvx: float = p["x"] - ox; var mvy: float = p["y"] - oy; var n: int = maxi(1, int(ceil(Vector2(mvx, mvy).length() / R)))
 	var push := Vector2.ZERO
 	p["x"] = ox; p["y"] = oy
 	for _i in range(n):
 		p["x"] += mvx / n; p["y"] += mvy / n
-		var q: Vector2 = GState.collision.circle_push(p["x"], p["y"], R, false, skip)
+		var q: Vector2 = GState.collision.circle_push(p["x"], p["y"], R)
 		p["x"] += q.x; p["y"] += q.y; push += q
 	if push.x != 0.0 or push.y != 0.0:
 		# tira só a velocidade contra a parede: desliza em vez de grudar
@@ -728,11 +885,6 @@ func update_ped(p: Dictionary, dt: float) -> void:
 		var kn: float = p["kx"] * nn.x + p["ky"] * nn.y
 		if kn < 0.0: p["kx"] -= kn * nn.x * 1.2; p["ky"] -= kn * nn.y * 1.2
 		p["blocked"] = true; keep_slide(p)
-		# morador preso num objeto da calçada passa por ele depois de um tempo
-		var want: float = Vector2(p["vx"], p["vy"]).length()
-		if not is_pl and want > 4.0 and GMath.dist(p["x"], p["y"], ox, oy) < want * dt * 0.5:
-			p["stickT"] = float(p.get("stickT", 0.0)) + dt
-			if p["stickT"] > 1.4: p["stickT"] = 0.0; p["ghost"] = 2.0
 	else:
 		p["blocked"] = false
 		if p["slideT"] > 0.0: p["slideT"] -= dt
@@ -743,6 +895,11 @@ func update_ped(p: Dictionary, dt: float) -> void:
 	var sp: float = GMath.dist(p["x"], p["y"], ox, oy) / maxf(dt, 1e-5)
 	p["moving"] = sp > 5.0
 	p["walk"] += sp * dt * (0.22 if sp < 30.0 else 0.12)
+
+## depois dos empurrões (gente, carros), tira a pessoa de dentro de parede ou objeto
+func unstick(p: Dictionary) -> void:
+	var q: Vector2 = GState.collision.circle_push(p["x"], p["y"], MiradorCollision.PED_R)
+	p["x"] += q.x; p["y"] += q.y
 
 func ped_car_collide(p: Dictionary, c: Dictionary) -> void:
 	if c.get("zc", null) != null and c["zc"] - GState.physics.phys_of(c)["hh"] - GState.world.surf_h(p["x"], p["y"]) > 16.0:

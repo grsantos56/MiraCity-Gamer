@@ -11,11 +11,14 @@ const PED_R: float = 4.2 # meio corpo: 42 cm
 var _map: Dictionary = {}
 var _block: Dictionary = {}
 var _poles_built: bool = false
+var _cell: Dictionary = {} # quadrados de 40 cm onde cabe uma pessoa, por célula (calculados quando alguém precisa)
+var nav: Dictionary = {} # o mesmo em quadrados de 1 m, 8 x 8 por célula, para o mapa de perseguição (ai.gd)
 
 func _add(s: Array) -> Array:
 	for i in range(int(floor((s[1] - MARGIN) / CELL)), int(floor((s[3] + MARGIN) / CELL)) + 1):
 		for j in range(int(floor((s[2] - MARGIN) / CELL)), int(floor((s[4] + MARGIN) / CELL)) + 1):
 			var k: int = i * 4096 + j
+			_cell.erase(k); nav.erase(k)
 			if not _map.has(k): _map[k] = []
 			_map[k].append(s)
 	return s
@@ -23,6 +26,7 @@ func _add(s: Array) -> Array:
 func _del(s: Array) -> void:
 	for i in range(int(floor((s[1] - MARGIN) / CELL)), int(floor((s[3] + MARGIN) / CELL)) + 1):
 		for j in range(int(floor((s[2] - MARGIN) / CELL)), int(floor((s[4] + MARGIN) / CELL)) + 1):
+			_cell.erase(i * 4096 + j); nav.erase(i * 4096 + j)
 			var L: Variant = _map.get(i * 4096 + j, null)
 			if L != null:
 				for q in range(L.size()):
@@ -42,7 +46,7 @@ func _poly(P: Array) -> Array:
 	return _add([0, lo.x, lo.y, hi.x, hi.y, 2, V])
 
 func rebuild_poles() -> void:
-	_map.clear(); _block.clear()
+	_map.clear(); _block.clear(); _cell.clear(); nav.clear()
 	_poles_built = true
 	var w: Variant = GState.world
 	if w == null: return
@@ -66,14 +70,36 @@ func rebuild_poles() -> void:
 				_box((a[0] + b[0]) * 0.5 - sin(an) * sd, (a[1] + b[1]) * 0.5 + cos(an) * sd, an, GMath.dist(a[0], a[1], b[0], b[1]) * 0.5 + 1.0, 1.4, 1)
 
 ## objetos de rua e varandas de um bloco (city.gd): x, z, giro, meia largura, meia fundura, grupo, em metros
-func set_block(k: int, sol: Variant) -> void:
-	for s in _block.get(k, []): _del(s)
+func set_block(k: int, sol: Variant, own: Array = []) -> void:
+	for s in _block.get(k, []):
+		_del(s)
+		if s[-1] is Dictionary: s[-1]["sol"].clear()
 	_block.erase(k)
 	if sol == null: return
 	var L: Array = []; var ox: float = float(int(k / 1000.0)) * GMath.CHP; var oy: float = float(k % 1000) * GMath.CHP
 	for i in range(0, sol.size(), 6):
 		L.append(_box(sol[i] * 10.0 + ox, sol[i + 1] * 10.0 + oy, sol[i + 2], sol[i + 3] * 10.0, sol[i + 4] * 10.0, int(sol[i + 5])))
+		if i / 6 < own.size(): # os primeiros são os objetos de rua: o último dado é o dono (breakables.gd)
+			var o: Dictionary = own[i / 6]; L[-1].append(o); o["sol"].append(L[-1])
+			if o["broken"]: _del(L[-1])
 	_block[k] = L
+
+## objetos quebráveis encostados num círculo
+func owners_near(x: float, y: float, r: float) -> Array:
+	var R: Array = []
+	for s in _map.get(int(floor(x / CELL)) * 4096 + int(floor(y / CELL)), []):
+		if s[0] == 1 and s[-1] is Dictionary and x + r > s[1] and x - r < s[3] and y + r > s[2] and y - r < s[4] and _push(s, x, y, r) != Vector2.ZERO: R.append(s[-1])
+	return R
+
+func own_circle(o: Dictionary) -> void:
+	for s in _map.get(int(floor(o["x"] / CELL)) * 4096 + int(floor(o["y"] / CELL)), []):
+		if s[5] == 0 and s.size() == 9 and absf(s[6] - o["x"]) < 1.0 and absf(s[7] - o["y"]) < 1.0: s.append(o); o["sol"].append(s); return
+
+func free_owner(o: Dictionary) -> void:
+	for s in o["sol"]: _del(s)
+
+func give_owner(o: Dictionary) -> void:
+	for s in o["sol"]: _del(s); _add(s)
 
 static func _push(s: Array, x: float, y: float, r: float) -> Vector2:
 	var form: int = s[5]
@@ -142,7 +168,21 @@ func circle_push(x: float, y: float, r: float, water_ok: bool = false, skip: int
 		if not hit: break
 	return Vector2(px, py)
 
-## dentro de parede, água ou borda do mapa (forma exata; solid_at anda em quadrados de 2 m)
+func cell_free(x: float, y: float) -> bool:
+	var i: int = int(floor(x * 0.25)); var j: int = int(floor(y * 0.25)); var k: int = int(floor(i / 20.0)) * 4096 + int(floor(j / 20.0))
+	var D: Variant = _cell.get(k, null)
+	if D == null: D = {}; _cell[k] = D
+	var q: int = posmod(i, 20) * 20 + posmod(j, 20); var r: Variant = D.get(q, null)
+	if r == null: r = circle_push(i * 4.0 + 2.0, j * 4.0 + 2.0, PED_R) == Vector2.ZERO; D[q] = r
+	return r
+
+func nav_fill(i: int, j: int) -> void:
+	var B := PackedByteArray(); B.resize(64)
+	for a in range(8):
+		for b in range(8):
+			if circle_push(i * CELL + a * 10.0 + 5.0, j * CELL + b * 10.0 + 5.0, PED_R) == Vector2.ZERO: B[b * 8 + a] = 1
+	nav[i * 4096 + j] = B
+
 func wall_at(x: float, y: float) -> bool:
 	var t: int = GState.world.tile_at(x, y)
 	if t == GMath.TW or t == GMath.TF: return true

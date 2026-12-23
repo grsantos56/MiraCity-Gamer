@@ -368,6 +368,7 @@ func car_world_collide(c: Dictionary, P: Dictionary) -> void:
 	var max_imp: float = 0.0
 	var hx: float = 0.0
 	var hy: float = 0.0
+	GState.breaks.hit_car(c, P)
 	var pvx: float = c["vx"]
 	var pvy: float = c["vy"]
 	var coll: Variant = GState.collision

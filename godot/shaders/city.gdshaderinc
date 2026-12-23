@@ -22,6 +22,9 @@ void vertex() {
 	sid = int(CUSTOM1.a * 255.0 + 0.5);
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz * 0.1;
 	wn = normalize(mat3(MODEL_MATRIX) * n);
+#ifdef SOLTO // pedaço em movimento: a textura fica presa nele
+	wp = VERTEX; wn = n;
+#endif
 	mk.rgb = CUSTOM1.rgb;
 #ifdef COPIA
 	mk.rgb = max(mk.rgb, INSTANCE_CUSTOM.rgb);
@@ -54,7 +57,9 @@ void fragment() {
 #ifdef BRILHO
 		ALBEDO = P16.rgb; ALPHA = mk.r * PR(18).a * 5.0 * noite * noite;
 #else
+#ifndef SOLTO
 		EMISSION = P16.rgb * (P15.a + P17.b * noite) * 1.1;
+#endif
 #endif
 	} else {
 	vec4 P1 = PR(1); vec4 P2 = PR(2); vec4 P5 = PR(5); vec4 P6 = PR(6); vec4 P9 = PR(9); vec4 P11 = PR(11); vec4 P14 = PR(14); vec4 P18 = PR(18); vec3 dustC = PR(13).rgb;
@@ -163,7 +168,11 @@ void fragment() {
 	ALBEDO = min(pow(c, vec3(0.86)) * ganho, vec3(0.92));
 	ROUGHNESS = ro; METALLIC = clamp(me * P14.a, 0.0, 1.0); SPECULAR = 0.5; AO = ao; AO_LIGHT_AFFECT = 0.25;
 	vec3 nm = normalize(vec3(nt, 1.0));
-	NORMAL = normalize((VIEW_MATRIX * vec4(T * nm.x + B * nm.y + n * nm.z, 0.0)).xyz);
+	vec3 nw = T * nm.x + B * nm.y + n * nm.z;
+#ifdef SOLTO
+	nw = mat3(MODEL_MATRIX) * nw;
+#endif
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 #ifdef VIDRO
 	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0); ALPHA = clamp(P17.x + fr * 0.4, 0.0, 1.0); METALLIC = 0.0; ROUGHNESS = min(ro, 0.25); SPECULAR = 0.8;
 #endif

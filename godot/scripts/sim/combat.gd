@@ -534,7 +534,7 @@ func spawn_ped(initial: bool) -> Variant:
 			if d < 120.0: continue
 		else:
 			if d < 500.0 or GState.renderer.in_view(x, y, 40.0): continue
-		if wrld.is_solid(wrld.tile_at(x, y)): continue
+		if wrld.is_solid(wrld.tile_at(x, y)) or GState.collision.circle_push(x, y, MiradorCollision.PED_R) != Vector2.ZERO: continue
 		var iracema: Variant = wrld.PLACES.get("iracema", null)
 		var gang: bool = iracema != null and GMath.dist(x, y, iracema["x"], iracema["y"]) < 2500.0 and randf() < 0.12
 		return GState.make_ped("gang" if gang else "civ", x, y, {"weapon": "pistol" if randf() < 0.5 else null} if gang else {})
